@@ -4,7 +4,7 @@
 
 use crate::git::{self, run};
 use crate::git_view::{RefKind, refs};
-use crate::proc::{exec_command, timeout_message};
+use crate::proc::{ExecError, exec_command};
 use std::path::Path;
 use std::time::Duration;
 
@@ -248,9 +248,9 @@ fn network(work_tree: &Path, args: &[String], done: String) -> Outcome {
     }
     let (status, stdout, stderr) = match exec_command(cmd, NET_TIMEOUT) {
         Ok(x) => x,
-        Err(message) => {
-            let timed_out = message == timeout_message(NET_TIMEOUT);
-            return Err(GitFailure { message, terminal: needs_terminal("", timed_out) });
+        Err(e) => {
+            let timed_out = matches!(e, ExecError::TimedOut(_));
+            return Err(GitFailure { message: e.into_message(), terminal: needs_terminal("", timed_out) });
         }
     };
     if status.success() {
