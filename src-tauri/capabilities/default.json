@@ -111,6 +111,9 @@
     "allow-files-window-open",
     "allow-files-window-hide",
     "allow-files-window-destroy",
-    "allow-focus-main-window"
+    "allow-focus-main-window",
+    "allow-git-window-open",
+    "allow-git-window-hide",
+    "allow-git-window-destroy"
   ]
 }

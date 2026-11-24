@@ -102,6 +102,9 @@ const COMMANDS: &[&str] = &[
     "files_window_hide",
     "files_window_destroy",
     "focus_main_window",
+    "git_window_open",
+    "git_window_hide",
+    "git_window_destroy",
 ];
 
 fn main() {
