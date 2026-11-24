@@ -306,6 +306,7 @@ export const en: Messages = {
   "app.noTmux": "No tmux: sessions will close together with desk. Install it ({install}) and start desk again.",
   "app.openFailed": "Could not open {agent} in {path}: {err}",
   "app.busyBranch": "A session in {name} is working right now. Switch the branch to {branch}?",
+  "gitWin.busyMerge": "A session in {name} is working right now. Merge {from} into {into}?",
   "app.switch": "Switch",
   "app.nothingToRun": "{name}: found nothing to run (package.json, Cargo.toml, Makefile...)",
   "app.killConfirm": "Kill the {agent} session in “{name}”? The current conversation will be interrupted.",

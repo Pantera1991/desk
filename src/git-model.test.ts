@@ -1,0 +1,162 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Commit, RepoRefs } from "./api";
+import { layoutGraph } from "./git-graph";
+import { busyAsker, type GitReport } from "./git-link";
+import { GitModel, LOG_PAGE } from "./git-model";
+
+const refs = (head: string): RepoRefs => ({ head, headCommit: null, refs: [], merging: false });
+const commit = (hash: string, parents: string[] = []): Commit => ({ hash, parents, author: "a", time: 0, subject: hash });
+
+/** A promise the test settles by hand. */
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function setup(over: Partial<ConstructorParameters<typeof GitModel>[0]["api"]> = {}) {
+  const gitRefs = vi.fn(async (p: string) => refs(p));
+  const api = {
+    gitRefs,
+    gitLog: vi.fn(async () => [commit("a")]),
+    gitCheckout: vi.fn(async () => "ok"),
+    gitMerge: vi.fn(async () => "ok"),
+    gitCreateBranch: vi.fn(async () => "ok"),
+    gitPush: vi.fn(async () => "pushed"),
+    gitFetch: vi.fn(async () => "fetched"),
+    ...over,
+  };
+  const changed = vi.fn();
+  const report = vi.fn<(r: GitReport) => void>();
+  const busy = vi.fn<(project: string) => Promise<boolean>>(async () => false);
+  const confirm = vi.fn<(message: string) => Promise<boolean>>(async () => true);
+  const model = new GitModel({ api, changed, report, busy, confirm });
+  return { api, gitRefs, changed, report, busy, confirm, model };
+}
+
+describe("GitModel", () => {
+  it("a late answer for the previous project is dropped", async () => {
+    const slow = deferred<RepoRefs>();
+    const { model } = setup({ gitRefs: vi.fn((p: string) => (p === "/a" ? slow.promise : Promise.resolve(refs("b")))) });
+    const first = model.setProject("/a");
+    await model.setProject("/b");
+    slow.resolve(refs("a"));
+    await first;
+    expect(model.project).toBe("/b");
+    expect(model.refs?.head).toBe("b");
+  });
+
+  it("actions are refused while one runs", async () => {
+    const push = deferred<string>();
+    const { model, api } = setup({ gitPush: vi.fn(() => push.promise), gitFetch: vi.fn(async () => "x") });
+    await model.setProject("/a");
+    const first = model.run("push");
+    await model.run("fetch");
+    expect(api.gitFetch).not.toHaveBeenCalled();
+    expect(model.running).toBe("push");
+    push.resolve("ok");
+    await first;
+    expect(model.running).toBeNull();
+  });
+
+  it("more appends and continues the graph", async () => {
+    const page1 = Array.from({ length: LOG_PAGE }, (_, i) => commit(`c${i}`, [`c${i + 1}`]));
+    const page2 = [commit(`c${LOG_PAGE}`, [`c${LOG_PAGE + 1}`]), commit(`c${LOG_PAGE + 1}`)];
+    const gitLog = vi.fn(async (_p: string, skip: number) => (skip === 0 ? page1 : page2));
+    const { model } = setup({ gitLog });
+    await model.setProject("/a");
+    expect(model.done).toBe(false);
+    await model.more();
+    expect(gitLog).toHaveBeenLastCalledWith("/a", LOG_PAGE);
+    expect(model.done).toBe(true);
+    expect(model.commits).toHaveLength(LOG_PAGE + 2);
+    expect(model.rows).toEqual(layoutGraph([...page1, ...page2]).rows);
+    await model.more();
+    expect(gitLog).toHaveBeenCalledTimes(2);
+  });
+
+  it("a busy project asks before checkout", async () => {
+    const { model, api, busy, confirm } = setup();
+    busy.mockResolvedValue(true);
+    confirm.mockResolvedValue(false);
+    await model.setProject("/home/x/proj");
+    await model.run("checkout", "refs/heads/dev");
+    expect(busy).toHaveBeenCalledWith("/home/x/proj");
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(confirm.mock.calls[0][0]).toContain("proj");
+    expect(api.gitCheckout).not.toHaveBeenCalled();
+    expect(model.running).toBeNull();
+    confirm.mockResolvedValue(true);
+    await model.run("checkout", "refs/heads/dev");
+    expect(api.gitCheckout).toHaveBeenCalledWith("/home/x/proj", "refs/heads/dev");
+  });
+
+  it("a terminal failure is kept for the button", async () => {
+    const { model } = setup({ gitPush: vi.fn(() => Promise.reject({ message: "needs ssh", terminal: true })) });
+    await model.setProject("/a");
+    await model.run("push");
+    expect(model.result).toEqual({ ok: false, message: "needs ssh", terminal: true });
+  });
+
+  it("success reports changed and reloads", async () => {
+    const { model, api, gitRefs, report, changed } = setup();
+    await model.setProject("/a");
+    gitRefs.mockClear();
+    await model.run("newBranch", undefined, "feat");
+    expect(api.gitCreateBranch).toHaveBeenCalledWith("/a", "feat");
+    expect(gitRefs).toHaveBeenCalledOnce();
+    expect(model.result).toEqual({ ok: true, message: "ok", terminal: false });
+    expect(report).toHaveBeenCalledWith({ op: "changed", project: "/a" });
+    expect(changed).toHaveBeenCalled();
+  });
+
+  it("a failure does not report changed", async () => {
+    const { model, report } = setup({ gitFetch: vi.fn(() => Promise.reject("no network")) });
+    await model.setProject("/a");
+    await model.run("fetch");
+    expect(model.result).toEqual({ ok: false, message: "no network", terminal: false });
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it("a load error clears refs and commits", async () => {
+    const { model } = setup({ gitRefs: vi.fn(() => Promise.reject("not a repository")) });
+    await model.setProject("/a");
+    expect(model.error).toBe("not a repository");
+    expect(model.refs).toBeNull();
+    expect(model.commits).toEqual([]);
+  });
+
+  it("an action that needs a ref or a name throws without one", async () => {
+    const { model } = setup();
+    await model.setProject("/a");
+    await expect(model.run("merge")).rejects.toThrow();
+    await expect(model.run("newBranch")).rejects.toThrow();
+    expect(model.running).toBeNull();
+  });
+});
+
+describe("busyAsker", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("resolves with the matching answer", async () => {
+    const sent: GitReport[] = [];
+    const asker = busyAsker((r) => sent.push(r));
+    const answer = asker.ask("/a");
+    expect(sent).toEqual([{ op: "busy?", id: 1, project: "/a" }]);
+    asker.answer(99, true);
+    asker.answer(1, true);
+    await expect(answer).resolves.toBe(true);
+  });
+
+  it("falls back to false after 2 s", async () => {
+    vi.useFakeTimers();
+    const asker = busyAsker(() => undefined);
+    const answer = asker.ask("/a");
+    await vi.advanceTimersByTimeAsync(2000);
+    await expect(answer).resolves.toBe(false);
+  });
+});

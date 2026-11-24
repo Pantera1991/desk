@@ -305,6 +305,7 @@ export const pl = {
   "app.noTmux": "Brak tmux: sesje zamkną się razem z desk. Zainstaluj go ({install}) i uruchom desk ponownie.",
   "app.openFailed": "Nie udało się otworzyć {agent} w {path}: {err}",
   "app.busyBranch": "W {name} sesja właśnie pracuje. Zmienić branch na {branch}?",
+  "gitWin.busyMerge": "W {name} sesja właśnie pracuje. Zrobić merge {from} do {into}?",
   "app.switch": "Zmień",
   "app.nothingToRun": "{name}: nie znalazłem nic do uruchomienia (package.json, Cargo.toml, Makefile...)",
   "app.killConfirm": "Zabić sesję {agent} w „{name}”? Bieżąca rozmowa zostanie przerwana.",
