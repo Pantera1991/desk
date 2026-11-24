@@ -39,10 +39,20 @@ fn exec(
     args: &[&str],
     timeout: Duration,
 ) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), String> {
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args);
+    exec_command(cmd, timeout)
+}
+
+/// Runs a prepared command with stdin closed and both outputs collected;
+/// killed after `timeout`, which gives `timeout_message`.
+pub fn exec_command(
+    mut cmd: std::process::Command,
+    timeout: Duration,
+) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>), String> {
     use std::io::Read;
-    use std::process::{Command, Stdio};
-    let mut child = Command::new(program)
-        .args(args)
+    use std::process::Stdio;
+    let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -99,6 +109,15 @@ mod tests {
         assert!(t.elapsed() < Duration::from_secs(3));
         let e = r.unwrap_err();
         assert!(e.contains("1 s"), "{e}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exec_command_times_out() {
+        let mut cmd = std::process::Command::new("sleep");
+        cmd.arg("5");
+        let e = exec_command(cmd, Duration::from_millis(100)).unwrap_err();
+        assert_eq!(e, timeout_message(Duration::from_millis(100)));
     }
 
     #[test]

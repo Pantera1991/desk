@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-git-push-command"
+description = "Enables the git_push_command command without any pre-configured scope."
+commands.allow = ["git_push_command"]
+
+[[permission]]
+identifier = "deny-git-push-command"
+description = "Denies the git_push_command command without any pre-configured scope."
+commands.deny = ["git_push_command"]

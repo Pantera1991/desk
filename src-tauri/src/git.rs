@@ -131,15 +131,19 @@ pub fn remotes(work_tree: &Path) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// `git` with the fixed arguments every call of the app starts with.
+pub(crate) fn command(work_tree: &Path) -> std::process::Command {
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C").arg(work_tree).args(["--no-optional-locks", "-c", "core.fsmonitor=false"]);
+    cmd
+}
+
 /// Runs git in a work tree. The error is stderr, or stdout when stderr is
 /// empty (git reports merge conflicts on stdout).
 pub(crate) fn run(work_tree: &Path, args: &[&str]) -> Result<String, String> {
     // A repository's own config cannot start a program through fsmonitor;
     // its hooks still run, as with `git switch` in a terminal.
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(work_tree)
-        .args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
+    let out = command(work_tree)
         .args(args)
         .output()
         .map_err(|e| format!("git: {e}"))?;

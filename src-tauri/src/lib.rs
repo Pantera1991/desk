@@ -1009,6 +1009,21 @@ fn git_create_branch(path: String, name: String) -> git_actions::Outcome {
     git_actions::create_branch(Path::new(&path), &name)
 }
 
+#[tauri::command(async)]
+fn git_push(path: String) -> git_actions::Outcome {
+    git_actions::push(Path::new(&path))
+}
+
+#[tauri::command(async)]
+fn git_fetch(path: String) -> git_actions::Outcome {
+    git_actions::fetch(Path::new(&path))
+}
+
+#[tauri::command(async)]
+fn git_push_command(path: String) -> Result<String, String> {
+    git_actions::push_command(Path::new(&path))
+}
+
 #[tauri::command]
 fn git_switch(path: String, branch: String) -> Result<(), String> {
     git::switch(Path::new(&path), &branch)
@@ -1349,6 +1364,9 @@ pub fn run() {
             git_checkout,
             git_merge,
             git_create_branch,
+            git_push,
+            git_fetch,
+            git_push_command,
             git_status_summary,
             list_projects,
             list_sessions,

@@ -4,7 +4,9 @@
 
 use crate::git::{self, run};
 use crate::git_view::{RefKind, refs};
+use crate::proc::{exec_command, timeout_message};
 use std::path::Path;
+use std::time::Duration;
 
 /// An action's failure. `terminal` is true only when running the command in a
 /// terminal would help (push and fetch).
@@ -166,6 +168,107 @@ pub fn create_branch(work_tree: &Path, name: &str) -> Outcome {
         .map_err(|_| tr!(format!("zła nazwa brancha {name}"), format!("bad branch name {name}")))?;
     run(work_tree, &["switch", "-c", name])?;
     Ok(tr!(format!("Utworzono branch {name}"), format!("Created branch {name}")))
+}
+
+/// How long push or fetch may take before it is given up on.
+const NET_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// True when the user has set none of the ways to change how git runs ssh, so
+/// ours (`BatchMode`, no password prompt) may be used.
+pub fn ssh_untouched(env: &dyn Fn(&str) -> Option<String>, core_ssh_command: Option<&str>) -> bool {
+    ["GIT_SSH_COMMAND", "GIT_SSH", "SSH_ASKPASS"].iter().all(|k| env(k).is_none())
+        && core_ssh_command.is_none_or(|c| c.trim().is_empty())
+}
+
+/// Whether the same command in a terminal could succeed: a time-out, or git
+/// wanting a password, a key or a host confirmation it could not ask for.
+pub fn needs_terminal(stderr: &str, timed_out: bool) -> bool {
+    const MARKERS: [&str; 7] = [
+        "authentication failed",
+        "could not read username",
+        "could not read password",
+        "terminal prompts disabled",
+        "permission denied (publickey",
+        "host key verification failed",
+        "batchmode",
+    ];
+    let lower = stderr.to_lowercase();
+    timed_out || MARKERS.iter().any(|m| lower.contains(m))
+}
+
+/// Arguments of `git push` for the current branch: a plain `push` when it has
+/// an upstream, else `push -u <remote> <branch>`.
+pub fn push_args(branch: Option<&str>, upstream_remote: Option<&str>, remotes: &[String]) -> Result<Vec<String>, String> {
+    let branch = branch
+        .filter(|b| !b.starts_with('-'))
+        .ok_or_else(|| tr!("HEAD nie jest na branchu".to_string(), "HEAD is not on a branch".to_string()))?;
+    if upstream_remote.is_some() {
+        return Ok(vec!["push".to_string()]);
+    }
+    let remote = match remotes {
+        [] => None,
+        [only] => Some(only),
+        many => many.iter().find(|r| *r == "origin"),
+    }
+    .ok_or_else(|| tr!("brak remote do wypchnięcia".to_string(), "no remote to push to".to_string()))?;
+    Ok(vec!["push".to_string(), "-u".to_string(), remote.clone(), branch.to_string()])
+}
+
+fn push_args_for(work_tree: &Path) -> Result<Vec<String>, String> {
+    let all = refs(work_tree)?;
+    let upstream = all
+        .head
+        .as_ref()
+        .and_then(|h| all.refs.iter().find(|r| r.kind == RefKind::Local && &r.short == h))
+        .and_then(|r| r.upstream.as_deref())
+        .map(|u| u.split_once('/').map_or(u, |(remote, _)| remote));
+    let remotes: Vec<String> = run(work_tree, &["remote"])?.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+    push_args(all.head.as_deref(), upstream, &remotes)
+}
+
+/// The push as one line for a terminal; Err when a name would need quoting.
+pub fn push_command(work_tree: &Path) -> Result<String, String> {
+    let args = push_args_for(work_tree)?;
+    let safe = |s: &String| s.chars().all(|c| c.is_ascii_alphanumeric() || "._/-".contains(c));
+    if !args.iter().all(safe) {
+        return Err(tr!("nazwa wymaga cudzysłowu".to_string(), "a name needs quoting".to_string()));
+    }
+    Ok(format!("git {}", args.join(" ")))
+}
+
+/// Runs git for the network without a terminal: no prompts, no password
+/// asked by ssh, and a time limit. `done` is the message on success.
+fn network(work_tree: &Path, args: &[String], done: String) -> Outcome {
+    let core_ssh = run(work_tree, &["config", "--get", "core.sshCommand"]).ok().map(|s| s.trim().to_string());
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let mut cmd = git::command(work_tree);
+    cmd.args(args).env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C");
+    if ssh_untouched(&env, core_ssh.as_deref()) {
+        cmd.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+    }
+    let (status, stdout, stderr) = match exec_command(cmd, NET_TIMEOUT) {
+        Ok(x) => x,
+        Err(message) => {
+            let timed_out = message == timeout_message(NET_TIMEOUT);
+            return Err(GitFailure { message, terminal: needs_terminal("", timed_out) });
+        }
+    };
+    if status.success() {
+        return Ok(done);
+    }
+    let stderr = String::from_utf8_lossy(&stderr).trim().to_string();
+    let message = if stderr.is_empty() { String::from_utf8_lossy(&stdout).trim().to_string() } else { stderr.clone() };
+    Err(GitFailure { message, terminal: needs_terminal(&stderr, false) })
+}
+
+pub fn push(work_tree: &Path) -> Outcome {
+    let args = push_args_for(work_tree)?;
+    network(work_tree, &args, tr!("Wypchnięto".to_string(), "Pushed".to_string()))
+}
+
+pub fn fetch(work_tree: &Path) -> Outcome {
+    let args = ["fetch", "--all", "--prune"].map(String::from);
+    network(work_tree, &args, tr!("Pobrano".to_string(), "Fetched".to_string()))
 }
 
 #[cfg(test)]
@@ -371,6 +474,103 @@ mod tests {
         let d = tmp.path();
         assert!(merge(d, "-x").is_err());
         assert!(merge(d, "refs/heads/nope").is_err());
+    }
+
+    #[test]
+    fn ssh_untouched_respects_every_user_setting() {
+        let none = |_: &str| None;
+        assert!(ssh_untouched(&none, None));
+        for key in ["GIT_SSH_COMMAND", "GIT_SSH", "SSH_ASKPASS"] {
+            let only = |k: &str| (k == key).then(|| "x".to_string());
+            assert!(!ssh_untouched(&only, None), "{key}");
+        }
+        assert!(!ssh_untouched(&none, Some("ssh -i k")));
+    }
+
+    #[test]
+    fn needs_terminal_on_auth_errors_and_timeout() {
+        assert!(needs_terminal("fatal: could not read Username for 'https://x': terminal prompts disabled", false));
+        assert!(needs_terminal("git@x: Permission denied (publickey).", false));
+        assert!(needs_terminal("Host key verification failed.", false));
+        assert!(needs_terminal("", true));
+        assert!(!needs_terminal(" ! [rejected] main -> main (non-fast-forward)", false));
+    }
+
+    #[test]
+    fn push_args_picks_the_remote() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert!(push_args(None, Some("origin"), &s(&["origin"])).is_err());
+        assert_eq!(push_args(Some("main"), Some("origin"), &s(&["origin"])).unwrap(), s(&["push"]));
+        assert_eq!(
+            push_args(Some("a"), None, &s(&["up", "origin"])).unwrap(),
+            s(&["push", "-u", "origin", "a"])
+        );
+        assert_eq!(push_args(Some("a"), None, &s(&["up"])).unwrap(), s(&["push", "-u", "up", "a"]));
+        assert!(push_args(Some("a"), None, &s(&["x", "y"])).is_err());
+        assert!(push_args(Some("a"), None, &[]).is_err());
+    }
+
+    /// A work repository on `main` with a bare repository as `origin`.
+    /// Returns (bare, work).
+    fn with_bare_origin() -> (tempfile::TempDir, tempfile::TempDir) {
+        let bare = tempfile::tempdir().unwrap();
+        run(bare.path(), &["init", "-q", "--bare", "-b", "main"]).unwrap();
+        let work = tempfile::tempdir().unwrap();
+        init(work.path());
+        commit(work.path(), "a.txt", "base", "base");
+        run(work.path(), &["remote", "add", "origin", bare.path().to_str().unwrap()]).unwrap();
+        run(work.path(), &["push", "-q", "-u", "origin", "main"]).unwrap();
+        (bare, work)
+    }
+
+    #[test]
+    fn push_sets_upstream_the_first_time() {
+        let (bare, work) = with_bare_origin();
+        let d = work.path();
+        create_branch(d, "feat/a").unwrap();
+        commit(d, "f.txt", "f", "feat");
+        push(d).unwrap();
+        assert!(run(bare.path(), &["rev-parse", "--verify", "refs/heads/feat/a"]).is_ok());
+        let r = refs(d).unwrap();
+        let a = r.refs.iter().find(|x| x.name == "refs/heads/feat/a").unwrap();
+        assert_eq!(a.upstream.as_deref(), Some("origin/feat/a"));
+        push(d).unwrap();
+    }
+
+    #[test]
+    fn rejected_push_is_not_a_terminal_case() {
+        let (bare, work) = with_bare_origin();
+        let other = tempfile::tempdir().unwrap();
+        run(other.path(), &["clone", "-q", bare.path().to_str().unwrap(), "."]).unwrap();
+        conf(other.path());
+        commit(other.path(), "o.txt", "o", "theirs");
+        run(other.path(), &["push", "-q"]).unwrap();
+        commit(work.path(), "w.txt", "w", "mine");
+        let e = push(work.path()).unwrap_err();
+        assert!(!e.terminal, "{e:?}");
+        assert!(!e.message.is_empty());
+    }
+
+    #[test]
+    fn fetch_brings_new_commits() {
+        let (bare, work) = with_bare_origin();
+        let other = tempfile::tempdir().unwrap();
+        run(other.path(), &["clone", "-q", bare.path().to_str().unwrap(), "."]).unwrap();
+        conf(other.path());
+        commit(other.path(), "o.txt", "o", "theirs");
+        run(other.path(), &["push", "-q"]).unwrap();
+        super::fetch(work.path()).unwrap();
+        assert_ne!(rev(work.path(), "main"), rev(work.path(), "origin/main"));
+    }
+
+    #[test]
+    fn push_command_refuses_unquotable_names() {
+        let (_b, work) = with_bare_origin();
+        let d = work.path();
+        run(d, &["switch", "-q", "-c", "a$b"]).unwrap();
+        assert!(push_command(d).is_err());
+        run(d, &["switch", "-q", "-c", "feat/a"]).unwrap();
+        assert_eq!(push_command(d).unwrap(), "git push -u origin feat/a");
     }
 
     #[test]
