@@ -13,11 +13,9 @@ import {
   type FilesReport,
   type FilesSettings,
 } from "./files-link";
-import { detectLanguage, isLanguage, setLanguage, t } from "./i18n";
-import { actionFor, setCustomKeys } from "./keys";
+import { actionFor } from "./keys";
 import { Side } from "./side";
-import { applyTheme, themeById } from "./themes";
-import { applyUiScale, uiScale } from "./ui-scale";
+import { applyWindowSettings, settingsFromLayout } from "./window-settings";
 import "./styles.css";
 
 const say = (report: FilesReport): void => {
@@ -26,30 +24,14 @@ const say = (report: FilesReport): void => {
 
 async function start(root: HTMLElement): Promise<void> {
   const boot = await api.bootstrap();
-  const l = boot.layout;
-  let settings: FilesSettings = {
-    browser: l.browser ?? "auto",
-    linkClick: l.linkClick ?? "desk",
-    fileEditor: l.fileEditor ?? "",
-    externalEditors: l.externalEditors ?? [],
-    language: l.language ?? "",
-    theme: l.theme ?? "desk",
-    uiScale: uiScale(l.uiScale),
-    keys: l.keys ?? {},
-    treeLeft: l.treeLeft ?? false,
-  };
+  let settings: FilesSettings = settingsFromLayout(boot.layout);
   let project: string | null = null;
   let side: Side | null = null;
 
   const apply = (s: FilesSettings): void => {
     settings = s;
-    setLanguage(isLanguage(s.language) ? s.language : detectLanguage());
-    setCustomKeys(s.keys);
-    applyUiScale(s.uiScale);
-    applyTheme(themeById(s.theme));
+    applyWindowSettings(s, "filesWin.title");
     side?.setTreeLeft(s.treeLeft);
-    document.title = t("filesWin.title");
-    document.documentElement.lang = isLanguage(s.language) ? s.language : detectLanguage();
   };
   apply(settings);
 
