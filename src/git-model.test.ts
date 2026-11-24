@@ -168,6 +168,73 @@ describe("GitModel", () => {
     await expect(model.run("newBranch")).rejects.toThrow();
     expect(model.running).toBeNull();
   });
+
+  it("clearResult and fail set the result line and redraw", async () => {
+    const { model, changed } = setup();
+    await model.setProject("/a");
+    changed.mockClear();
+    model.fail("boom");
+    expect(model.result).toEqual({ ok: false, message: "boom", terminal: false });
+    model.clearResult();
+    expect(model.result).toBeNull();
+    expect(changed).toHaveBeenCalledTimes(2);
+  });
+});
+
+/** Lets every pending microtask run: a search that does not wait would give up meanwhile. */
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+/** A full page (so the log is not done) of a straight line named `p<n>-<i>`. */
+const fullPage = (n: number): Commit[] =>
+  Array.from({ length: LOG_PAGE }, (_, i) => commit(`p${n}-${i}`, [i + 1 < LOG_PAGE ? `p${n}-${i + 1}` : `p${n + 1}-0`]));
+
+describe("GitModel.loadUntil", () => {
+  it("waits for a page a scroll is already fetching and finds the tip on it", async () => {
+    const page2 = deferred<Commit[]>();
+    const gitLog = vi.fn((_p: string, skip: number) => (skip === 0 ? Promise.resolve(fullPage(0)) : page2.promise));
+    const { model } = setup({ gitLog });
+    await model.setProject("/a");
+    const scroll = model.more();
+    const found = model.loadUntil("p1-3", 10);
+    await settle();
+    page2.resolve(fullPage(1));
+    await scroll;
+    expect(await found).toBe(true);
+    expect(gitLog).toHaveBeenCalledTimes(2);
+  });
+
+  it("waits for a reload in flight before looking", async () => {
+    const log = deferred<Commit[]>();
+    const { model } = setup({ gitLog: vi.fn(() => log.promise) });
+    const loading = model.setProject("/a");
+    const found = model.loadUntil("p0-7", 10);
+    await settle();
+    log.resolve(fullPage(0));
+    await loading;
+    expect(await found).toBe(true);
+  });
+
+  it("gives up after maxPages more pages", async () => {
+    const gitLog = vi.fn(async (_p: string, skip: number) => fullPage(skip / LOG_PAGE));
+    const { model } = setup({ gitLog });
+    await model.setProject("/a");
+    expect(await model.loadUntil("nowhere", 3)).toBe(false);
+    expect(gitLog).toHaveBeenCalledTimes(4);
+  });
+
+  it("stops when the project changes and fetches no more pages of the old one", async () => {
+    const page2 = deferred<Commit[]>();
+    const gitLog = vi.fn((p: string, skip: number) =>
+      p === "/a" && skip > 0 ? page2.promise : Promise.resolve(fullPage(skip / LOG_PAGE)),
+    );
+    const { model } = setup({ gitLog });
+    await model.setProject("/a");
+    const search = model.loadUntil("nowhere", 10);
+    await model.setProject("/b");
+    page2.resolve(fullPage(1));
+    expect(await search).toBe(false);
+    expect(gitLog.mock.calls.filter(([p, skip]) => p === "/a" && skip > 0)).toHaveLength(1);
+  });
 });
 
 describe("busyAsker", () => {

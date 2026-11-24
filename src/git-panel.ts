@@ -6,7 +6,7 @@ import type { Commit, RefKind } from "./api";
 import { menuSpot } from "./filetree";
 import type { GitReport } from "./git-link";
 import type { GitModel } from "./git-model";
-import { branchTree, commitDate, labelsByCommit, type GitAction } from "./git-refs";
+import { branchTree, commitDate, gitFailure, labelsByCommit, type GitAction } from "./git-refs";
 import { graphWidth, listChange, menuItems, pageState, rowSvg, tipOf, treeRows, type TreeRow } from "./git-view";
 import { t } from "./i18n";
 import { escapeHtml } from "./tile";
@@ -76,10 +76,10 @@ export class GitPanel {
 
     this.el.addEventListener("click", (e) => {
       const a = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-a]")?.dataset.a;
-      if (a === "fetch") void this.model.run("fetch");
+      if (a === "fetch") this.guard(this.model.run("fetch"));
       else if (a === "refresh") {
-        this.model.result = null;
-        void this.model.reload();
+        this.model.clearResult();
+        this.guard(this.model.reload());
       } else if (a === "pushInTerminal" && this.model.project !== null) {
         this.say({ op: "pushInTerminal", project: this.model.project });
       }
@@ -92,7 +92,7 @@ export class GitPanel {
       const ref = this.nodeOf(e.target)?.dataset.ref;
       const refs = this.model.refs;
       if (ref && refs && this.model.running === null && menuItems(ref, refs).some((i) => i.action === "checkout")) {
-        void this.model.run("checkout", ref);
+        this.guard(this.model.run("checkout", ref));
       }
     });
     this.tree.addEventListener("contextmenu", (e) => {
@@ -109,7 +109,7 @@ export class GitPanel {
     this.log.addEventListener("scroll", () => {
       this.closeMenu();
       const l = this.log;
-      if (l.scrollTop + l.clientHeight >= l.scrollHeight - MORE_AT_PX) void this.model.more();
+      if (l.scrollTop + l.clientHeight >= l.scrollHeight - MORE_AT_PX) this.guard(this.model.more());
     });
     this.rows.addEventListener("click", (e) => {
       const row = (e.target as HTMLElement).closest<HTMLElement>(".git-row");
@@ -120,6 +120,14 @@ export class GitPanel {
   /** Draw the model's state; the commit list only as far as it changed. */
   render(): void {
     const m = this.model;
+    // Another project: nothing of the old one stays picked (tree and list read these below).
+    if (m.project !== this.drawnProject) {
+      this.drawnProject = m.project;
+      this.selected = null;
+      this.treeSel = null;
+      this.tipTicket++;
+      this.log.scrollTop = 0;
+    }
     const state = pageState(m);
     const running = m.running !== null;
     this.el.querySelector(".git-project")!.textContent = m.project?.split(/[\\/]/).filter(Boolean).pop() ?? "";
@@ -181,13 +189,7 @@ export class GitPanel {
 
   private renderList(): void {
     const m = this.model;
-    if (m.project !== this.drawnProject) {
-      this.drawnProject = m.project;
-      this.selected = null;
-      this.treeSel = null;
-      this.log.scrollTop = 0;
-    }
-    const now = { refs: m.refs, commits: m.commits };
+    const now ={ refs: m.refs, commits: m.commits };
     const change = listChange(this.drawn, now);
     if (change === "same") return;
     const from = change === "append" ? this.drawn!.commits.length : 0;
@@ -228,7 +230,12 @@ export class GitPanel {
     this.treeSel = node.dataset.key!;
     node.focus();
     this.renderTree();
-    if (group === undefined) void this.showTip(node.dataset.ref!);
+    if (group === undefined) this.guard(this.showTip(node.dataset.ref!));
+  }
+
+  /** A promise nobody waits for: its failure goes to the result line, not to the console. */
+  private guard(p: Promise<unknown>): void {
+    p.catch((e: unknown) => this.model.fail(gitFailure(e).message));
   }
 
   /** Select the commit `ref` points at, loading more pages while it is not in yet. */
@@ -237,12 +244,9 @@ export class GitPanel {
     const hash = m.refs ? tipOf(ref, m.refs) : null;
     const ticket = ++this.tipTicket;
     const project = m.project;
-    const has = () => hash !== null && m.commits.some((c) => c.hash === hash);
-    for (let extra = 0; hash !== null && !has() && !m.done && extra < TIP_PAGES; extra++) {
-      await m.more();
-      if (ticket !== this.tipTicket || m.project !== project) return;
-    }
-    this.select(has() ? hash : null);
+    const found = hash !== null && (await m.loadUntil(hash, TIP_PAGES));
+    if (ticket !== this.tipTicket || m.project !== project) return;
+    this.select(found ? hash : null);
     this.rows.querySelector(".git-row.sel")?.scrollIntoView({ block: "center" });
   }
 
@@ -297,7 +301,7 @@ export class GitPanel {
       const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-m]");
       if (!b || b.disabled) return;
       done(true);
-      void this.act(b.dataset.m as GitAction, ref);
+      this.guard(this.act(b.dataset.m as GitAction, ref));
     });
     menu.addEventListener("keydown", (e) => {
       const buttons = [...menu.querySelectorAll<HTMLElement>("button")];

@@ -7,6 +7,7 @@ import { api } from "./api";
 import { busyAsker, TO_GIT, TO_MAIN_GIT, type GitCommand, type GitReport } from "./git-link";
 import { GitModel } from "./git-model";
 import { GitPanel } from "./git-panel";
+import { gitFailure } from "./git-refs";
 import { actionFor } from "./keys";
 import { confirmBox } from "./ui";
 import { applyWindowSettings, settingsFromLayout } from "./window-settings";
@@ -60,7 +61,7 @@ async function start(root: HTMLElement): Promise<void> {
     const cmd = e.payload;
     switch (cmd.op) {
       case "project":
-        void model.setProject(cmd.project);
+        model.setProject(cmd.project).catch((err: unknown) => model.fail(gitFailure(err).message));
         return;
       case "settings":
         applyWindowSettings(cmd.settings, "gitWin.title");

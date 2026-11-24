@@ -35,6 +35,8 @@ export class GitModel {
   /** Like TreeView.loading: an answer with an older ticket is dropped. */
   private ticket = 0;
   private loading = false;
+  /** The load running now, if any. */
+  private inflight: Promise<void> | null = null;
 
   constructor(private readonly deps: GitModelDeps) {}
 
@@ -48,7 +50,56 @@ export class GitModel {
     await this.reload();
   }
 
-  async reload(): Promise<void> {
+  reload(): Promise<void> {
+    return this.track(this.load());
+  }
+
+  more(): Promise<void> {
+    if (this.project === null || this.loading || this.done) return Promise.resolve();
+    return this.track(this.nextPage());
+  }
+
+  /**
+   * Load pages until `hash` is in `commits`: waits for a load already running,
+   * then fetches at most `maxPages` more. False when the log ends, the cap is
+   * reached or the project changes first.
+   */
+  async loadUntil(hash: string, maxPages: number): Promise<boolean> {
+    const project = this.project;
+    for (let pages = 0; ; pages++) {
+      while (this.inflight) {
+        await this.inflight;
+        if (this.project !== project) return false;
+      }
+      if (project === null || this.project !== project) return false;
+      if (this.commits.some((c) => c.hash === hash)) return true;
+      if (this.done || pages >= maxPages) return false;
+      await this.more();
+    }
+  }
+
+  clearResult(): void {
+    this.result = null;
+    this.deps.changed();
+  }
+
+  /** Show a failure that did not come from an action (the page's own error). */
+  fail(message: string): void {
+    this.result = { ok: false, message, terminal: false };
+    this.deps.changed();
+  }
+
+  /** Keeps the running load (reload or a page) for `loadUntil` to wait on. */
+  private track(p: Promise<void>): Promise<void> {
+    this.inflight = p;
+    // The caller gets `p` and its failure; this copy only clears the slot.
+    p.finally(() => {
+      if (this.inflight === p) this.inflight = null;
+    }).catch(() => undefined);
+    return p;
+  }
+
+  private async load(): Promise<void> {
     const project = this.project;
     const ticket = ++this.ticket;
     if (project === null) {
@@ -83,9 +134,8 @@ export class GitModel {
     this.deps.changed();
   }
 
-  async more(): Promise<void> {
-    const project = this.project;
-    if (project === null || this.loading || this.done) return;
+  private async nextPage(): Promise<void> {
+    const project = this.project as string;
     const ticket = this.ticket;
     this.loading = true;
     let page: Commit[];
