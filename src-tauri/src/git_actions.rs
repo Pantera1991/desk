@@ -53,8 +53,19 @@ fn bad_ref(name: &str) -> GitFailure {
     tr!(format!("nie ma refa {name}"), format!("no ref {name}")).into()
 }
 
+/// Refuses a name git could read as an option or would not take as a branch.
+fn check_branch_name(work_tree: &Path, name: &str) -> Result<(), GitFailure> {
+    let bad = || -> GitFailure { tr!(format!("zła nazwa brancha {name}"), format!("bad branch name {name}")).into() };
+    if name.starts_with('-') {
+        return Err(bad());
+    }
+    run(work_tree, &["check-ref-format", "--branch", name]).map_err(|_| bad())?;
+    Ok(())
+}
+
 /// `refname` is a full name from `refs()`; a local branch is switched to, a
-/// remote one follows `remote_plan`.
+/// remote one follows `remote_plan`. Git is given full refnames, so a tag of
+/// the same name never stands in for a branch.
 pub fn checkout(work_tree: &Path, refname: &str) -> Outcome {
     if refname.starts_with('-') {
         return Err(bad_ref(refname));
@@ -70,11 +81,16 @@ pub fn checkout(work_tree: &Path, refname: &str) -> Outcome {
             let remote = found.remote.as_deref().ok_or_else(|| bad_ref(refname))?;
             let short = found.short.as_str();
             let local = short.strip_prefix(remote).and_then(|s| s.strip_prefix('/')).ok_or_else(|| bad_ref(refname))?;
-            let local_exists = all.refs.iter().any(|r| r.kind == RefKind::Local && r.short == local);
-            let (ahead, behind) = if local_exists { ahead_behind(work_tree, local, short)? } else { (0, 0) };
+            let local_ref = format!("refs/heads/{local}");
+            let local_exists = all.refs.iter().any(|r| r.kind == RefKind::Local && r.name == local_ref);
+            let (ahead, behind) = if local_exists { ahead_behind(work_tree, &local_ref, &found.name)? } else { (0, 0) };
             match remote_plan(local_exists, ahead, behind) {
                 RemotePlan::Track => {
-                    run(work_tree, &["switch", "--track", "--end-of-options", short])?;
+                    // The local name is given: git would cut it at the first '/'
+                    // of the remote's name (`my/fork/dev` -> `fork/dev`). `-c`
+                    // takes it as a value, never as an option.
+                    check_branch_name(work_tree, local)?;
+                    run(work_tree, &["switch", "-c", local, "--track", "--end-of-options", &found.name])?;
                     Ok(tr!(
                         format!("Przełączono na {local}, śledzi {short}"),
                         format!("Switched to {local}, tracking {short}")
@@ -86,7 +102,7 @@ pub fn checkout(work_tree: &Path, refname: &str) -> Outcome {
                 }
                 RemotePlan::FastForward => {
                     git::switch(work_tree, local)?;
-                    run(work_tree, &["merge", "--ff-only", "--end-of-options", short]).map_err(|e| {
+                    run(work_tree, &["merge", "--ff-only", "--end-of-options", &found.name]).map_err(|e| {
                         tr!(
                             format!("Przełączono na {local}, ale nie udało się go zaktualizować do {short}: {e}"),
                             format!("Switched to {local}, but updating it to {short} failed: {e}")
@@ -134,10 +150,12 @@ pub fn merge(work_tree: &Path, refname: &str) -> Outcome {
         return Err(bad_ref(refname));
     }
     let all = refs(work_tree)?;
-    let short = all.refs.iter().find(|r| r.name == refname).ok_or_else(|| bad_ref(refname))?.short.clone();
+    let found = all.refs.iter().find(|r| r.name == refname).ok_or_else(|| bad_ref(refname))?;
+    let short = found.short.clone();
     let current = all.head.clone().unwrap_or_else(|| "HEAD".to_string());
     let before = head_commit(work_tree);
-    match run(work_tree, &["merge", "--no-edit", "--end-of-options", &short]) {
+    // The full refname: a tag named like the branch must not be merged instead.
+    match run(work_tree, &["merge", "--no-edit", "--end-of-options", &found.name]) {
         Ok(_) => {
             if head_commit(work_tree) == before {
                 Ok(tr!(format!("{current} ma już wszystko z {short}"), format!("{current} already has everything from {short}")))
@@ -161,11 +179,10 @@ pub fn merge(work_tree: &Path, refname: &str) -> Outcome {
 
 /// Creates a branch from HEAD and switches to it. Git refuses an existing name.
 pub fn create_branch(work_tree: &Path, name: &str) -> Outcome {
-    if name.starts_with('-') {
-        return Err(tr!(format!("zła nazwa brancha {name}"), format!("bad branch name {name}")).into());
-    }
-    run(work_tree, &["check-ref-format", "--branch", name])
-        .map_err(|_| tr!(format!("zła nazwa brancha {name}"), format!("bad branch name {name}")))?;
+    check_branch_name(work_tree, name)?;
+    // No `--end-of-options` here: `-c` takes the next argument as its value,
+    // so it would become the name. The name is the value of `-c`, never parsed
+    // as an option, and is checked above (no leading '-', check-ref-format).
     run(work_tree, &["switch", "-c", name])?;
     Ok(tr!(format!("Utworzono branch {name}"), format!("Created branch {name}")))
 }
@@ -386,6 +403,40 @@ mod tests {
     }
 
     #[test]
+    fn checkout_of_a_branch_of_a_remote_with_a_slash_keeps_the_branch_name() {
+        let (o, w) = with_origin("dev");
+        let d = w.path();
+        run(d, &["remote", "add", "my/fork", o.path().to_str().unwrap()]).unwrap();
+        run(d, &["fetch", "-q", "my/fork"]).unwrap();
+        checkout(d, "refs/remotes/my/fork/dev").unwrap();
+        let r = refs(d).unwrap();
+        assert_eq!(r.head.as_deref(), Some("dev"));
+        let dev = r.refs.iter().find(|x| x.name == "refs/heads/dev").unwrap();
+        assert_eq!(dev.upstream.as_deref(), Some("my/fork/dev"));
+        assert!(!r.refs.iter().any(|x| x.name == "refs/heads/fork/dev"));
+    }
+
+    #[test]
+    fn checkout_of_a_remote_branch_counts_the_branch_not_a_same_named_tag() {
+        let (o, w) = with_origin("dev");
+        let d = w.path();
+        checkout(d, "refs/remotes/origin/dev").unwrap();
+        commit(d, "mine.txt", "m", "local");
+        run(d, &["switch", "-q", "main"]).unwrap();
+        // A tag `dev` on the base commit: as a short name it would win over the
+        // branch and make the diverged branch look only behind.
+        run(d, &["tag", "dev", "main"]).unwrap();
+        run(o.path(), &["switch", "-q", "dev"]).unwrap();
+        commit(o.path(), "c.txt", "c", "newer");
+        fetch(d);
+        let before = rev(d, "refs/heads/dev");
+        let msg = checkout(d, "refs/remotes/origin/dev").unwrap();
+        assert_eq!(rev(d, "refs/heads/dev"), before, "diverged: local dev must not move");
+        assert_eq!(refs(d).unwrap().head.as_deref(), Some("dev"));
+        assert!(msg.contains('1'), "{msg}");
+    }
+
+    #[test]
     fn checkout_of_a_local_branch_switches() {
         let (_o, w) = with_origin("dev");
         let d = w.path();
@@ -466,6 +517,22 @@ mod tests {
         assert!(!err.message.is_empty());
         assert!(!refs(d).unwrap().merging);
         assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), "dirty");
+    }
+
+    #[test]
+    fn merge_of_a_branch_ignores_a_same_named_tag() {
+        let tmp = two_branches();
+        let d = tmp.path();
+        // A tag `x` on the base commit, a branch `x` one commit ahead.
+        run(d, &["tag", "x"]).unwrap();
+        run(d, &["switch", "-q", "-c", "x"]).unwrap();
+        commit(d, "x.txt", "x", "on x");
+        run(d, &["switch", "-q", "main"]).unwrap();
+        commit(d, "m.txt", "m", "main");
+        let branch = rev(d, "refs/heads/x");
+        merge(d, "refs/heads/x").unwrap();
+        let parents = run(d, &["rev-list", "--parents", "-n1", "HEAD"]).unwrap();
+        assert!(parents.split_whitespace().skip(1).any(|p| p == branch), "{parents}");
     }
 
     #[test]

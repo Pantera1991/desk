@@ -64,10 +64,11 @@ pub fn refs(work_tree: &Path) -> Result<RepoRefs, String> {
             "refs/tags",
         ],
     )?;
-    // `symbolic-ref -q` exits 1 for a detached HEAD, which is not an error.
-    let head = run(work_tree, &["symbolic-ref", "-q", "--short", "HEAD"])
+    // `symbolic-ref -q` exits 1 for a detached HEAD, which is not an error. Not
+    // `--short`: with a tag of the same name it says `heads/dev`.
+    let head = run(work_tree, &["symbolic-ref", "-q", "HEAD"])
         .ok()
-        .map(|h| h.trim().to_string())
+        .and_then(|h| h.trim().strip_prefix("refs/heads/").map(String::from))
         .filter(|h| !h.is_empty());
     let head_commit = run(work_tree, &["rev-parse", "-q", "--verify", "HEAD"])
         .ok()
@@ -103,6 +104,10 @@ pub fn log(work_tree: &Path, skip: usize) -> Result<Vec<Commit>, String> {
             "--tags",
             "HEAD",
             "--topo-order",
+            // The user's config must not add lines (log.showSignature) or
+            // change the text's encoding (i18n.logOutputEncoding).
+            "--no-show-signature",
+            "--encoding=UTF-8",
             "--format=%H%x1f%P%x1f%an%x1f%at%x1f%s%x1e",
             &format!("--skip={skip}"),
             &format!("-n{LOG_PAGE}"),
@@ -296,6 +301,28 @@ mod tests {
         let rest = log(d, 2).unwrap();
         assert_eq!(rest.len(), 1);
         assert_eq!(rest[0].subject, "one");
+    }
+
+    #[test]
+    fn log_parses_with_show_signature_set() {
+        let tmp = repo();
+        let d = tmp.path();
+        run(d, &["config", "log.showSignature", "true"]).unwrap();
+        commit(d, "a.txt", "1", "one");
+        commit(d, "a.txt", "2", "two");
+        let all = log(d, 0).unwrap();
+        let subjects: Vec<&str> = all.iter().map(|c| c.subject.as_str()).collect();
+        assert_eq!(subjects, ["two", "one"]);
+        assert!(all.iter().all(|c| c.hash.len() == 40), "{all:?}");
+    }
+
+    #[test]
+    fn head_is_the_branch_name_with_a_same_named_tag() {
+        let tmp = repo();
+        let d = tmp.path();
+        commit(d, "a.txt", "1", "one");
+        run(d, &["tag", "main"]).unwrap();
+        assert_eq!(refs(d).unwrap().head.as_deref(), Some("main"));
     }
 
     #[test]
