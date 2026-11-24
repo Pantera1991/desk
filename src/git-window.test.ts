@@ -84,24 +84,83 @@ describe("GitWindowLink", () => {
     expect(m.emitTo).toHaveBeenCalledWith("git", "git:do", { op: "hello" });
   });
 
-  it("commands wait for ready and go in order", async () => {
+  it("a first open sends the project and Options once, on ready", async () => {
     const { link } = await make();
     await link.toggle();
-    link.projectChanged();
-    link.settingsChanged();
     await flush();
     expect(m.gitWindowOpen).toHaveBeenCalledTimes(1);
     expect(sent()).toEqual([]);
     say({ op: "ready" });
+    say({ op: "state", open: true });
     expect(sent()).toEqual([
-      // What ready sends fresh, then the queue: toggle's own pair, then the two changes.
       { op: "settings", settings },
       { op: "project", project: "/p" },
-      { op: "project", project: "/p" },
-      { op: "settings", settings },
+    ]);
+    expect(link.isOpen).toBe(true);
+  });
+
+  it("projectChanged and settingsChanged send while open, not while closed", async () => {
+    const { link } = await make();
+    say({ op: "ready" });
+    say({ op: "state", open: true });
+    m.emitTo.mockClear();
+    link.projectChanged();
+    link.settingsChanged();
+    expect(sent()).toEqual([
       { op: "project", project: "/p" },
       { op: "settings", settings },
     ]);
+    say({ op: "state", open: false });
+    m.emitTo.mockClear();
+    link.projectChanged();
+    link.settingsChanged();
+    expect(sent()).toEqual([]);
+  });
+
+  it("showing the window again sends the project and Options fresh", async () => {
+    const { link } = await make();
+    say({ op: "ready" });
+    say({ op: "state", open: true });
+    say({ op: "state", open: false });
+    m.emitTo.mockClear();
+    say({ op: "state", open: true });
+    expect(sent()).toEqual([
+      { op: "settings", settings },
+      { op: "project", project: "/p" },
+    ]);
+    expect(link.isOpen).toBe(true);
+  });
+
+  it("after a main page reload an open window is found open", async () => {
+    const c = ctx();
+    const link = new GitWindowLink(c);
+    await flush();
+    expect(sent()).toEqual([{ op: "hello" }]);
+    m.emitTo.mockClear();
+    say({ op: "ready" });
+    say({ op: "state", open: true });
+    expect(link.isOpen).toBe(true);
+    expect(c.stateChanged).toHaveBeenCalledTimes(1);
+    m.emitTo.mockClear();
+    link.projectChanged();
+    expect(sent()).toEqual([{ op: "project", project: "/p" }]);
+    await link.toggle();
+    expect(m.gitWindowHide).toHaveBeenCalledTimes(1);
+    expect(m.gitWindowOpen).not.toHaveBeenCalled();
+  });
+
+  it("a second click while opening does nothing", async () => {
+    const { link } = await make();
+    await Promise.all([link.toggle(), link.toggle()]);
+    expect(m.gitWindowOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("toasts when the window cannot be hidden", async () => {
+    m.gitWindowHide.mockImplementationOnce(() => Promise.reject("nope"));
+    const { link } = await make();
+    say({ op: "state", open: true });
+    await link.toggle();
+    expect(m.toast).toHaveBeenCalledWith("nope", { kind: "error" });
   });
 
   it("sends nothing while the window does not exist", async () => {
@@ -131,7 +190,7 @@ describe("GitWindowLink", () => {
 
   it("busy? is answered from the context", async () => {
     const busy = vi.fn((p: string) => p === "/busy");
-    const { link } = await make({ busy });
+    await make({ busy });
     say({ op: "ready" });
     m.emitTo.mockClear();
     say({ op: "busy?", id: 7, project: "/busy" });
@@ -140,7 +199,6 @@ describe("GitWindowLink", () => {
       { op: "busy", id: 7, busy: true },
       { op: "busy", id: 8, busy: false },
     ]);
-    expect(link).toBeDefined();
   });
 
   it("pushInTerminal asks Rust for the command and opens a run tile", async () => {
@@ -171,6 +229,8 @@ describe("GitWindowLink", () => {
     say({ op: "state", open: true });
     expect(link.isOpen).toBe(true);
     expect(c.stateChanged).toHaveBeenCalledTimes(1);
+    say({ op: "state", open: true });
+    expect(c.stateChanged).toHaveBeenCalledTimes(1); // no change, no re-render
     say({ op: "state", open: false });
     expect(link.isOpen).toBe(false);
     expect(c.stateChanged).toHaveBeenCalledTimes(2);

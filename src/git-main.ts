@@ -56,6 +56,11 @@ async function start(root: HTMLElement): Promise<void> {
     say({ op: "state", open: document.visibilityState === "visible" });
   });
 
+  // `ready`, then whether the window is shown: a main page that reloaded knows neither.
+  const ready = (): void => {
+    say({ op: "ready" });
+    say({ op: "state", open: document.visibilityState === "visible" });
+  };
   const shown = panel;
   await listen<GitCommand>(TO_GIT, (e) => {
     const cmd = e.payload;
@@ -69,10 +74,10 @@ async function start(root: HTMLElement): Promise<void> {
       case "busy":
         return busy.answer(cmd.id, cmd.busy);
       case "hello":
-        return say({ op: "ready" });
+        return ready();
     }
   });
-  say({ op: "ready" });
+  ready();
 }
 
 const root = document.querySelector<HTMLElement>("#app")!;

@@ -28,10 +28,10 @@ export class GitWindowLink {
   private open = false;
   /** The git window has loaded and listens. */
   private ready = false;
-  /** Opening the window is under way (or it was opened and is not reported closed). */
+  /** Opening the window is under way: a second click does nothing. */
   private opening = false;
-  /** Commands sent before it was ready, in order. */
-  private queue: GitCommand[] = [];
+  /** `ready` just sent the project and Options: the `state` right after it need not send them again. */
+  private fresh = false;
   private listening: Promise<UnlistenFn>;
 
   constructor(private ctx: GitWindowContext) {
@@ -46,37 +46,40 @@ export class GitWindowLink {
   }
 
   async toggle(): Promise<void> {
-    if (this.open) {
-      await api.gitWindowHide().catch(() => undefined);
-      return;
-    }
+    if (this.opening) return;
     this.opening = true;
-    await this.listening;
     try {
-      await api.gitWindowOpen();
+      await this.listening;
+      // The window sends the project and Options itself: on `ready` (first open) or when it reports shown.
+      if (this.open) await api.gitWindowHide();
+      else await api.gitWindowOpen();
     } catch (err) {
-      this.opening = false;
       toast(String(err), { kind: "error" });
-      return;
+    } finally {
+      this.opening = false;
     }
-    this.send({ op: "project", project: this.ctx.project() });
-    this.send({ op: "settings", settings: this.ctx.settings() });
   }
 
   projectChanged(): void {
-    if (this.open || this.opening) this.send({ op: "project", project: this.ctx.project() });
+    if (this.open) this.send({ op: "project", project: this.ctx.project() });
   }
 
   settingsChanged(): void {
-    if (this.open || this.opening) this.send({ op: "settings", settings: this.ctx.settings() });
+    if (this.open) this.send({ op: "settings", settings: this.ctx.settings() });
   }
 
+  /** Only to a window that is ready: `ready` and `state` send it everything fresh. */
   private send(cmd: GitCommand): void {
     if (this.ready) this.emit(cmd);
-    else this.queue.push(cmd);
+  }
+
+  private tell(): void {
+    this.emit({ op: "settings", settings: this.ctx.settings() });
+    this.emit({ op: "project", project: this.ctx.project() });
   }
 
   private emit(cmd: GitCommand): void {
+    // The window may be gone (closed, not made yet): nobody to tell.
     void emitTo("git", TO_GIT, cmd).catch(() => undefined);
   }
 
@@ -84,19 +87,21 @@ export class GitWindowLink {
     switch (r.op) {
       case "ready": {
         this.ready = true;
-        // The page knows no project and no Options until told: those first.
-        this.emit({ op: "settings", settings: this.ctx.settings() });
-        this.emit({ op: "project", project: this.ctx.project() });
-        const queued = this.queue;
-        this.queue = [];
-        for (const cmd of queued) this.emit(cmd);
+        // The page knows no project and no Options until told.
+        this.tell();
+        this.fresh = true;
         return;
       }
-      case "state":
+      case "state": {
+        const was = this.open;
+        const fresh = this.fresh;
+        this.fresh = false;
         this.open = r.open;
-        this.opening = r.open;
-        this.ctx.stateChanged();
+        // Shown again (a toggle, or this page reloaded): it may hold a stale project.
+        if (r.open && !was && !fresh) this.tell();
+        if (r.open !== was) this.ctx.stateChanged();
         return;
+      }
       case "changed":
         return this.ctx.changed();
       case "busy?":
