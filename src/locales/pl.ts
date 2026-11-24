@@ -811,6 +811,8 @@ export const pl = {
   "docker.deployDirty": "{n} niezacommitowana zmiana|{n} niezacommitowane zmiany|{n} niezacommitowanych zmian",
   "top.files": "Pliki",
   "top.filesTitle": "Pliki projektu{keys}",
+  "top.git": "Git",
+  "top.gitTitle": "Historia gita i branche",
   "top.docker": "Docker",
   "top.dockerTitle": "Serwery Dockera",
   "top.upload": "Wysyłka",

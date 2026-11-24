@@ -812,6 +812,8 @@ export const en: Messages = {
   "docker.deployDirty": "{n} uncommitted change|{n} uncommitted changes",
   "top.files": "Files",
   "top.filesTitle": "Project files{keys}",
+  "top.git": "Git",
+  "top.gitTitle": "Git history and branches",
   "top.docker": "Docker",
   "top.dockerTitle": "Docker servers",
   "top.upload": "Upload",
