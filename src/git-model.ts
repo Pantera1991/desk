@@ -39,6 +39,10 @@ export class GitModel {
   constructor(private readonly deps: GitModelDeps) {}
 
   async setProject(p: string | null): Promise<void> {
+    if (p !== this.project) {
+      this.clear();
+      this.error = null;
+    }
     this.project = p;
     this.result = null;
     await this.reload();
@@ -115,32 +119,44 @@ export class GitModel {
     this.result = null;
     this.deps.changed();
 
-    if ((action === "checkout" || action === "merge") && ref !== undefined && (await this.deps.busy(project))) {
-      const folder = project.split(/[\\/]/).filter(Boolean).pop() ?? project;
-      const label = this.refs?.refs.find((x) => x.name === ref)?.short ?? ref;
-      const message =
-        action === "checkout"
-          ? t("app.busyBranch", { name: folder, branch: label })
-          : t("gitWin.busyMerge", { name: folder, from: label, into: this.refs?.head ?? "HEAD" });
-      if (!(await this.deps.confirm(message))) {
-        this.running = null;
-        this.deps.changed();
-        return;
-      }
-    }
-
-    let outcome: { ok: boolean; message: string; terminal: boolean };
+    let ok = false;
     try {
-      outcome = { ok: true, message: await this.call(project, action, ref, name), terminal: false };
-    } catch (e) {
-      outcome = { ok: false, ...gitFailure(e) };
+      if ((action === "checkout" || action === "merge") && ref !== undefined) {
+        // A failing question counts as "don't run".
+        let go: boolean;
+        try {
+          go = !(await this.deps.busy(project)) || (await this.deps.confirm(this.busyMessage(project, action, ref)));
+        } catch {
+          go = false;
+        }
+        if (!go || this.project !== project) return;
+      }
+
+      let outcome: { ok: boolean; message: string; terminal: boolean };
+      try {
+        outcome = { ok: true, message: await this.call(project, action, ref, name), terminal: false };
+      } catch (e) {
+        outcome = { ok: false, ...gitFailure(e) };
+      }
+      ok = outcome.ok;
+      // The project changed meanwhile: its own load is running, and this outcome is not about it.
+      if (this.project !== project) return;
+      // A failed merge can still leave the repository changed, so reload either way.
+      await this.reload();
+      if (this.project === project) this.result = outcome;
+    } finally {
+      this.running = null;
+      this.deps.changed();
+      if (ok) this.deps.report({ op: "changed", project });
     }
-    // A failed merge can still leave the repository changed, so reload either way.
-    await this.reload();
-    this.result = outcome;
-    this.running = null;
-    this.deps.changed();
-    if (outcome.ok) this.deps.report({ op: "changed", project });
+  }
+
+  private busyMessage(project: string, action: "checkout" | "merge", ref: string): string {
+    const folder = project.split(/[\\/]/).filter(Boolean).pop() ?? project;
+    const label = this.refs?.refs.find((x) => x.name === ref)?.short ?? ref;
+    return action === "checkout"
+      ? t("app.busyBranch", { name: folder, branch: label })
+      : t("gitWin.busyMerge", { name: folder, from: label, into: this.refs?.head ?? "HEAD" });
   }
 
   private call(project: string, action: GitAction | "fetch", ref?: string, name?: string): Promise<string> {

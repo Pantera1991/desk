@@ -42,8 +42,14 @@ describe("GitModel", () => {
   it("a late answer for the previous project is dropped", async () => {
     const slow = deferred<RepoRefs>();
     const { model } = setup({ gitRefs: vi.fn((p: string) => (p === "/a" ? slow.promise : Promise.resolve(refs("b")))) });
-    const first = model.setProject("/a");
     await model.setProject("/b");
+    await model.setProject(null);
+    const first = model.setProject("/a");
+    const second = model.setProject("/b");
+    expect(model.refs).toBeNull();
+    expect(model.commits).toEqual([]);
+    expect(model.rows).toEqual([]);
+    await second;
     slow.resolve(refs("a"));
     await first;
     expect(model.project).toBe("/b");
@@ -112,6 +118,31 @@ describe("GitModel", () => {
     expect(model.result).toEqual({ ok: true, message: "ok", terminal: false });
     expect(report).toHaveBeenCalledWith({ op: "changed", project: "/a" });
     expect(changed).toHaveBeenCalled();
+  });
+
+  it("a failing busy question runs nothing and does not block later actions", async () => {
+    const { model, api, busy } = setup();
+    busy.mockRejectedValueOnce(new Error("send failed"));
+    await model.setProject("/a");
+    await model.run("checkout", "refs/heads/dev");
+    expect(api.gitCheckout).not.toHaveBeenCalled();
+    expect(model.running).toBeNull();
+    await model.run("checkout", "refs/heads/dev");
+    expect(api.gitCheckout).toHaveBeenCalledOnce();
+  });
+
+  it("an action finishing after a project switch leaves the new project alone", async () => {
+    const push = deferred<string>();
+    const { model, report } = setup({ gitPush: vi.fn(() => push.promise) });
+    await model.setProject("/a");
+    const action = model.run("push");
+    await model.setProject("/b");
+    push.resolve("ok");
+    await action;
+    expect(model.result).toBeNull();
+    expect(model.refs?.head).toBe("/b");
+    expect(model.running).toBeNull();
+    expect(report).toHaveBeenCalledWith({ op: "changed", project: "/a" });
   });
 
   it("a failure does not report changed", async () => {
