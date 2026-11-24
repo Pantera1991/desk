@@ -1,0 +1,393 @@
+//! Local actions of the git window: checkout, merge and a new branch. Every
+//! outcome is decided from exit status, HEAD before/after, MERGE_HEAD and
+//! commit counts, never from git's (possibly localized) output.
+
+use crate::git::{self, run};
+use crate::git_view::{RefKind, refs};
+use std::path::Path;
+
+/// An action's failure. `terminal` is true only when running the command in a
+/// terminal would help (push and fetch).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitFailure {
+    pub message: String,
+    pub terminal: bool,
+}
+
+impl From<String> for GitFailure {
+    fn from(message: String) -> Self {
+        Self { message, terminal: false }
+    }
+}
+
+/// Ok carries the message to show.
+pub type Outcome = Result<String, GitFailure>;
+
+/// What a checkout of `<remote>/<x>` does, from the commits `x` is ahead of and
+/// behind it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemotePlan {
+    /// No local `x`: create it tracking the remote branch.
+    Track,
+    /// Local `x` has everything the remote has: just switch.
+    Switch,
+    /// Local `x` is only behind: switch and fast-forward.
+    FastForward,
+    /// Both have own commits: switch, merge nothing.
+    Diverged { ahead: usize, behind: usize },
+}
+
+pub fn remote_plan(local_exists: bool, ahead: usize, behind: usize) -> RemotePlan {
+    match (local_exists, ahead, behind) {
+        (false, ..) => RemotePlan::Track,
+        (true, _, 0) => RemotePlan::Switch,
+        (true, 0, _) => RemotePlan::FastForward,
+        (true, ahead, behind) => RemotePlan::Diverged { ahead, behind },
+    }
+}
+
+fn bad_ref(name: &str) -> GitFailure {
+    tr!(format!("nie ma refa {name}"), format!("no ref {name}")).into()
+}
+
+/// `refname` is a full name from `refs()`; a local branch is switched to, a
+/// remote one follows `remote_plan`.
+pub fn checkout(work_tree: &Path, refname: &str) -> Outcome {
+    if refname.starts_with('-') {
+        return Err(bad_ref(refname));
+    }
+    let all = refs(work_tree)?;
+    let found = all.refs.iter().find(|r| r.name == refname).ok_or_else(|| bad_ref(refname))?;
+    match found.kind {
+        RefKind::Local => {
+            git::switch(work_tree, &found.short)?;
+            Ok(tr!(format!("Przełączono na {}", found.short), format!("Switched to {}", found.short)))
+        }
+        RefKind::Remote => {
+            let remote = found.remote.as_deref().ok_or_else(|| bad_ref(refname))?;
+            let short = found.short.as_str();
+            let local = short.strip_prefix(remote).and_then(|s| s.strip_prefix('/')).ok_or_else(|| bad_ref(refname))?;
+            let local_exists = all.refs.iter().any(|r| r.kind == RefKind::Local && r.short == local);
+            let (ahead, behind) = if local_exists { ahead_behind(work_tree, local, short)? } else { (0, 0) };
+            match remote_plan(local_exists, ahead, behind) {
+                RemotePlan::Track => {
+                    run(work_tree, &["switch", "--track", "--end-of-options", short])?;
+                    Ok(tr!(
+                        format!("Przełączono na {local}, śledzi {short}"),
+                        format!("Switched to {local}, tracking {short}")
+                    ))
+                }
+                RemotePlan::Switch => {
+                    git::switch(work_tree, local)?;
+                    Ok(tr!(format!("Przełączono na {local}"), format!("Switched to {local}")))
+                }
+                RemotePlan::FastForward => {
+                    git::switch(work_tree, local)?;
+                    run(work_tree, &["merge", "--ff-only", "--end-of-options", short]).map_err(|e| {
+                        tr!(
+                            format!("Przełączono na {local}, ale nie udało się go zaktualizować do {short}: {e}"),
+                            format!("Switched to {local}, but updating it to {short} failed: {e}")
+                        )
+                    })?;
+                    Ok(tr!(
+                        format!("Przełączono na {local} i zaktualizowano do {short}"),
+                        format!("Switched to {local} and updated it to {short}")
+                    ))
+                }
+                RemotePlan::Diverged { ahead, behind } => {
+                    git::switch(work_tree, local)?;
+                    Ok(tr!(
+                        format!(
+                            "Przełączono na {local}, ale różni się od {short}: {ahead} commitów do przodu, {behind} do tyłu. Niczego nie scalono."
+                        ),
+                        format!(
+                            "Switched to {local}, but it differs from {short}: {ahead} ahead, {behind} behind. Nothing was merged."
+                        )
+                    ))
+                }
+            }
+        }
+        RefKind::Tag => Err(bad_ref(refname)),
+    }
+}
+
+/// Commits `local` has that `remote` lacks, and the other way round.
+fn ahead_behind(work_tree: &Path, local: &str, remote: &str) -> Result<(usize, usize), String> {
+    let out = run(work_tree, &["rev-list", "--left-right", "--count", &format!("{local}...{remote}")])?;
+    let mut n = out.split_whitespace().map(|x| x.parse::<usize>().ok());
+    match (n.next().flatten(), n.next().flatten()) {
+        (Some(a), Some(b)) => Ok((a, b)),
+        _ => Err(tr!("nie udało się porównać branchy".to_string(), "could not compare the branches".to_string())),
+    }
+}
+
+fn head_commit(work_tree: &Path) -> Option<String> {
+    run(work_tree, &["rev-parse", "-q", "--verify", "HEAD"]).ok().map(|h| h.trim().to_string())
+}
+
+/// Merges a branch or tag from `refs()` into the current branch.
+pub fn merge(work_tree: &Path, refname: &str) -> Outcome {
+    if refname.starts_with('-') {
+        return Err(bad_ref(refname));
+    }
+    let all = refs(work_tree)?;
+    let short = all.refs.iter().find(|r| r.name == refname).ok_or_else(|| bad_ref(refname))?.short.clone();
+    let current = all.head.clone().unwrap_or_else(|| "HEAD".to_string());
+    let before = head_commit(work_tree);
+    match run(work_tree, &["merge", "--no-edit", "--end-of-options", &short]) {
+        Ok(_) => {
+            if head_commit(work_tree) == before {
+                Ok(tr!(format!("{current} ma już wszystko z {short}"), format!("{current} already has everything from {short}")))
+            } else {
+                Ok(tr!(format!("Scalono {short} do {current}"), format!("Merged {short} into {current}")))
+            }
+        }
+        Err(text) => {
+            if refs(work_tree).map(|r| r.merging).unwrap_or(false) {
+                let head = tr!(
+                    format!("Merge {short} do {current} ma konflikty. Rozwiąż je w terminalu albo przerwij merge (git merge --abort)."),
+                    format!("Merging {short} into {current} has conflicts. Resolve them in a terminal or abort the merge (git merge --abort).")
+                );
+                Err(format!("{head}\n{text}").into())
+            } else {
+                Err(text.into())
+            }
+        }
+    }
+}
+
+/// Creates a branch from HEAD and switches to it. Git refuses an existing name.
+pub fn create_branch(work_tree: &Path, name: &str) -> Outcome {
+    if name.starts_with('-') {
+        return Err(tr!(format!("zła nazwa brancha {name}"), format!("bad branch name {name}")).into());
+    }
+    run(work_tree, &["check-ref-format", "--branch", name])
+        .map_err(|_| tr!(format!("zła nazwa brancha {name}"), format!("bad branch name {name}")))?;
+    run(work_tree, &["switch", "-c", name])?;
+    Ok(tr!(format!("Utworzono branch {name}"), format!("Created branch {name}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::run;
+    use crate::git_view::refs;
+    use std::path::Path;
+
+    fn init(d: &Path) {
+        run(d, &["init", "-q", "-b", "main"]).unwrap();
+        conf(d);
+    }
+
+    fn conf(d: &Path) {
+        run(d, &["config", "user.name", "t"]).unwrap();
+        run(d, &["config", "user.email", "t@example.com"]).unwrap();
+        run(d, &["config", "commit.gpgsign", "false"]).unwrap();
+    }
+
+    fn commit(d: &Path, file: &str, text: &str, msg: &str) {
+        std::fs::write(d.join(file), text).unwrap();
+        run(d, &["add", "."]).unwrap();
+        run(d, &["commit", "-q", "-m", msg]).unwrap();
+    }
+
+    fn rev(d: &Path, name: &str) -> String {
+        run(d, &["rev-parse", name]).unwrap().trim().to_string()
+    }
+
+    /// A repository with `main` and a remote branch `branch` on a second
+    /// repository cloned as `origin`. Returns (origin, work).
+    fn with_origin(branch: &str) -> (tempfile::TempDir, tempfile::TempDir) {
+        let origin = tempfile::tempdir().unwrap();
+        init(origin.path());
+        commit(origin.path(), "a.txt", "base", "base");
+        run(origin.path(), &["switch", "-q", "-c", branch]).unwrap();
+        commit(origin.path(), "b.txt", "b", "on branch");
+        run(origin.path(), &["switch", "-q", "main"]).unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let o = origin.path().to_str().unwrap();
+        run(work.path(), &["clone", "-q", o, "."]).unwrap();
+        conf(work.path());
+        (origin, work)
+    }
+
+    fn fetch(d: &Path) {
+        run(d, &["fetch", "-q", "origin"]).unwrap();
+    }
+
+    #[test]
+    fn remote_plan_covers_all_four() {
+        assert!(matches!(remote_plan(false, 0, 0), RemotePlan::Track));
+        assert!(matches!(remote_plan(false, 3, 4), RemotePlan::Track));
+        assert!(matches!(remote_plan(true, 0, 0), RemotePlan::Switch));
+        assert!(matches!(remote_plan(true, 2, 0), RemotePlan::Switch));
+        assert!(matches!(remote_plan(true, 0, 2), RemotePlan::FastForward));
+        assert!(matches!(
+            remote_plan(true, 1, 2),
+            RemotePlan::Diverged { ahead: 1, behind: 2 }
+        ));
+    }
+
+    #[test]
+    fn checkout_of_a_remote_branch_without_local_tracks_it() {
+        let (_o, w) = with_origin("dev");
+        let d = w.path();
+        let msg = checkout(d, "refs/remotes/origin/dev").unwrap();
+        assert!(!msg.is_empty());
+        let r = refs(d).unwrap();
+        assert_eq!(r.head.as_deref(), Some("dev"));
+        let dev = r.refs.iter().find(|x| x.name == "refs/heads/dev").unwrap();
+        assert_eq!(dev.upstream.as_deref(), Some("origin/dev"));
+    }
+
+    #[test]
+    fn checkout_of_a_remote_branch_behind_fast_forwards() {
+        let (o, w) = with_origin("dev");
+        let d = w.path();
+        checkout(d, "refs/remotes/origin/dev").unwrap();
+        run(d, &["switch", "-q", "main"]).unwrap();
+        run(o.path(), &["switch", "-q", "dev"]).unwrap();
+        commit(o.path(), "c.txt", "c", "newer");
+        fetch(d);
+        assert_ne!(rev(d, "dev"), rev(d, "origin/dev"));
+        checkout(d, "refs/remotes/origin/dev").unwrap();
+        assert_eq!(rev(d, "dev"), rev(d, "origin/dev"));
+        assert_eq!(refs(d).unwrap().head.as_deref(), Some("dev"));
+    }
+
+    #[test]
+    fn checkout_of_a_diverged_remote_branch_only_switches() {
+        let (o, w) = with_origin("dev");
+        let d = w.path();
+        checkout(d, "refs/remotes/origin/dev").unwrap();
+        commit(d, "mine.txt", "m", "local");
+        run(d, &["switch", "-q", "main"]).unwrap();
+        run(o.path(), &["switch", "-q", "dev"]).unwrap();
+        commit(o.path(), "c.txt", "c", "newer 1");
+        commit(o.path(), "d.txt", "d", "newer 2");
+        fetch(d);
+        let before = rev(d, "dev");
+        let msg = checkout(d, "refs/remotes/origin/dev").unwrap();
+        assert_eq!(rev(d, "dev"), before, "local dev must not move");
+        assert_eq!(refs(d).unwrap().head.as_deref(), Some("dev"));
+        assert!(msg.contains('1') && msg.contains('2'), "{msg}");
+    }
+
+    #[test]
+    fn checkout_of_a_remote_branch_with_a_slash() {
+        let (_o, w) = with_origin("feat/x");
+        let d = w.path();
+        checkout(d, "refs/remotes/origin/feat/x").unwrap();
+        assert_eq!(refs(d).unwrap().head.as_deref(), Some("feat/x"));
+    }
+
+    #[test]
+    fn checkout_of_a_local_branch_switches() {
+        let (_o, w) = with_origin("dev");
+        let d = w.path();
+        run(d, &["branch", "other"]).unwrap();
+        checkout(d, "refs/heads/other").unwrap();
+        assert_eq!(refs(d).unwrap().head.as_deref(), Some("other"));
+    }
+
+    #[test]
+    fn checkout_refuses_unknown_and_dash_refs() {
+        let (_o, w) = with_origin("dev");
+        let d = w.path();
+        let head = rev(d, "HEAD");
+        assert!(checkout(d, "-x").is_err());
+        assert!(checkout(d, "refs/heads/nope").is_err());
+        assert!(checkout(d, "refs/remotes/origin/nope").is_err());
+        assert_eq!(rev(d, "HEAD"), head);
+        assert_eq!(refs(d).unwrap().head.as_deref(), Some("main"));
+    }
+
+    fn two_branches() -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        init(d);
+        commit(d, "a.txt", "base", "base");
+        tmp
+    }
+
+    #[test]
+    fn merge_clean_makes_two_parents() {
+        let tmp = two_branches();
+        let d = tmp.path();
+        run(d, &["switch", "-q", "-c", "other"]).unwrap();
+        commit(d, "o.txt", "o", "other");
+        run(d, &["switch", "-q", "main"]).unwrap();
+        commit(d, "m.txt", "m", "main");
+        let msg = merge(d, "refs/heads/other").unwrap();
+        assert!(!msg.is_empty());
+        let parents = run(d, &["rev-list", "--parents", "-n1", "HEAD"]).unwrap();
+        assert_eq!(parents.split_whitespace().count(), 3, "commit + two parents");
+    }
+
+    #[test]
+    fn merge_already_merged_says_so() {
+        let tmp = two_branches();
+        let d = tmp.path();
+        run(d, &["branch", "other"]).unwrap();
+        commit(d, "m.txt", "m", "main");
+        let head = rev(d, "HEAD");
+        let msg = merge(d, "refs/heads/other").unwrap();
+        assert_eq!(rev(d, "HEAD"), head);
+        assert!(msg.contains("main") && msg.contains("other"), "{msg}");
+    }
+
+    #[test]
+    fn merge_conflict_leaves_merging_state() {
+        let tmp = two_branches();
+        let d = tmp.path();
+        run(d, &["switch", "-q", "-c", "other"]).unwrap();
+        commit(d, "a.txt", "other", "other");
+        run(d, &["switch", "-q", "main"]).unwrap();
+        commit(d, "a.txt", "main", "main");
+        let err = merge(d, "refs/heads/other").unwrap_err();
+        assert!(!err.message.is_empty());
+        assert!(!err.terminal);
+        assert!(refs(d).unwrap().merging);
+    }
+
+    #[test]
+    fn merge_refused_by_local_changes_keeps_them() {
+        let tmp = two_branches();
+        let d = tmp.path();
+        run(d, &["switch", "-q", "-c", "other"]).unwrap();
+        commit(d, "a.txt", "other", "other");
+        run(d, &["switch", "-q", "main"]).unwrap();
+        std::fs::write(d.join("a.txt"), "dirty").unwrap();
+        let err = merge(d, "refs/heads/other").unwrap_err();
+        assert!(!err.message.is_empty());
+        assert!(!refs(d).unwrap().merging);
+        assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), "dirty");
+    }
+
+    #[test]
+    fn merge_refuses_unknown_and_dash_refs() {
+        let tmp = two_branches();
+        let d = tmp.path();
+        assert!(merge(d, "-x").is_err());
+        assert!(merge(d, "refs/heads/nope").is_err());
+    }
+
+    #[test]
+    fn create_branch_switches_to_it() {
+        let tmp = two_branches();
+        let d = tmp.path();
+        create_branch(d, "feat/new").unwrap();
+        assert_eq!(refs(d).unwrap().head.as_deref(), Some("feat/new"));
+    }
+
+    #[test]
+    fn create_branch_refuses_bad_and_taken_names() {
+        let tmp = two_branches();
+        let d = tmp.path();
+        for bad in ["a..b", "-x", "main", ""] {
+            assert!(create_branch(d, bad).is_err(), "{bad:?}");
+            assert_eq!(refs(d).unwrap().head.as_deref(), Some("main"));
+        }
+    }
+}
