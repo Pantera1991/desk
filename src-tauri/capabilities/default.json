@@ -50,6 +50,8 @@
     "allow-worktree-states",
     "allow-worktree-size",
     "allow-worktree-remove",
+    "allow-git-refs",
+    "allow-git-log",
     "allow-list-projects",
     "allow-list-sessions",
     "allow-thermal-status",

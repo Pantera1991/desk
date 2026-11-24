@@ -25,6 +25,7 @@ pub mod core_temps;
 pub mod fans;
 pub mod fan_control;
 pub mod git;
+pub mod git_view;
 pub mod github;
 pub mod grep;
 pub mod hooks;
@@ -982,6 +983,16 @@ fn git_status_summary(path: String) -> Option<git::GitSummary> {
     git::summary(Path::new(&path))
 }
 
+#[tauri::command(async)]
+fn git_refs(path: String) -> Result<git_view::RepoRefs, String> {
+    git_view::refs(Path::new(&path))
+}
+
+#[tauri::command(async)]
+fn git_log(path: String, skip: usize) -> Result<Vec<git_view::Commit>, String> {
+    git_view::log(Path::new(&path), skip)
+}
+
 #[tauri::command]
 fn git_switch(path: String, branch: String) -> Result<(), String> {
     git::switch(Path::new(&path), &branch)
@@ -1317,6 +1328,8 @@ pub fn run() {
             worktree_states,
             worktree_size,
             worktree_remove,
+            git_refs,
+            git_log,
             git_status_summary,
             list_projects,
             list_sessions,

@@ -77,7 +77,7 @@ pub fn parse_head(head: &str) -> Option<String> {
 /// Branches to switch to: local ones, most recent commit first, then remote
 /// ones without a local branch (`git switch x` creates x tracking origin/x).
 pub fn branches(work_tree: &Path) -> Result<Vec<String>, String> {
-    let out = git(
+    let out = run(
         work_tree,
         &[
             "for-each-ref",
@@ -118,10 +118,22 @@ pub fn switch(work_tree: &Path, branch: &str) -> Result<(), String> {
     if branch.starts_with('-') || !branches(work_tree)?.iter().any(|b| b == branch) {
         return Err(tr!(format!("nie ma brancha {branch}"), format!("no branch {branch}")));
     }
-    git(work_tree, &["switch", "--end-of-options", branch]).map(|_| ())
+    run(work_tree, &["switch", "--end-of-options", branch]).map(|_| ())
 }
 
-fn git(work_tree: &Path, args: &[&str]) -> Result<String, String> {
+/// Names of the configured remotes (`git remote`).
+pub fn remotes(work_tree: &Path) -> Result<Vec<String>, String> {
+    Ok(run(work_tree, &["remote"])?
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect())
+}
+
+/// Runs git in a work tree. The error is stderr, or stdout when stderr is
+/// empty (git reports merge conflicts on stdout).
+pub(crate) fn run(work_tree: &Path, args: &[&str]) -> Result<String, String> {
     // A repository's own config cannot start a program through fsmonitor;
     // its hooks still run, as with `git switch` in a terminal.
     let out = std::process::Command::new("git")
@@ -134,7 +146,12 @@ fn git(work_tree: &Path, args: &[&str]) -> Result<String, String> {
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if err.is_empty() {
+            Err(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        } else {
+            Err(err)
+        }
     }
 }
 
@@ -152,7 +169,7 @@ mod tests {
     fn switches_without_losing_changes() {
         let tmp = tempfile::tempdir().unwrap();
         let d = tmp.path();
-        let run = |args: &[&str]| git(d, args).unwrap();
+        let run = |args: &[&str]| super::run(d, args).unwrap();
         run(&["init", "-q", "-b", "main"]);
         std::fs::write(d.join("a.txt"), "1").unwrap();
         run(&["add", "."]);
