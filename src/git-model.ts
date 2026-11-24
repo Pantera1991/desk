@@ -10,6 +10,14 @@ import { t } from "./i18n";
 /** Commits per page; the same as the Rust side. */
 export const LOG_PAGE = 500;
 
+/** What the result line says; `action` is the one it is about (null: not an action). */
+export interface GitResult {
+  ok: boolean;
+  message: string;
+  terminal: boolean;
+  action: GitAction | "fetch" | null;
+}
+
 export interface GitModelDeps {
   api: Pick<typeof api, "gitRefs" | "gitLog" | "gitCheckout" | "gitMerge" | "gitCreateBranch" | "gitPush" | "gitFetch">;
   /** Called whenever the state changed. */
@@ -27,7 +35,7 @@ export class GitModel {
   rows: GraphRow[] = [];
   error: string | null = null;
   running: GitAction | "fetch" | null = null;
-  result: { ok: boolean; message: string; terminal: boolean } | null = null;
+  result: GitResult | null = null;
   /** No more pages. */
   done = false;
 
@@ -35,16 +43,18 @@ export class GitModel {
   /** Like TreeView.loading: an answer with an older ticket is dropped. */
   private ticket = 0;
   private loading = false;
+  /** Log rows fetched so far, duplicates included: the next page's `skip`. */
+  private fetched = 0;
   /** The load running now, if any. */
   private inflight: Promise<void> | null = null;
 
   constructor(private readonly deps: GitModelDeps) {}
 
+  /** The same project again (the window shown again) keeps the result line and the pages. */
   async setProject(p: string | null): Promise<void> {
-    if (p !== this.project) {
-      this.clear();
-      this.error = null;
-    }
+    if (p === this.project) return;
+    this.clear();
+    this.error = null;
     this.project = p;
     this.result = null;
     await this.reload();
@@ -85,7 +95,7 @@ export class GitModel {
 
   /** Show a failure that did not come from an action (the page's own error). */
   fail(message: string): void {
-    this.result = { ok: false, message, terminal: false };
+    this.result = { ok: false, message, terminal: false, action: null };
     this.deps.changed();
   }
 
@@ -129,6 +139,7 @@ export class GitModel {
     this.commits = commits;
     this.rows = laid.rows;
     this.graph = laid.state;
+    this.fetched = commits.length;
     this.done = commits.length < LOG_PAGE;
     this.error = null;
     this.deps.changed();
@@ -140,7 +151,7 @@ export class GitModel {
     this.loading = true;
     let page: Commit[];
     try {
-      page = await this.deps.api.gitLog(project, this.commits.length);
+      page = await this.deps.api.gitLog(project, this.fetched);
     } catch (e) {
       if (ticket !== this.ticket) return;
       this.loading = false;
@@ -150,11 +161,19 @@ export class GitModel {
     }
     if (ticket !== this.ticket) return;
     this.loading = false;
-    const laid = layoutGraph(page, this.graph);
-    this.commits = [...this.commits, ...page];
-    this.rows = [...this.rows, ...laid.rows];
-    this.graph = laid.state;
+    this.fetched += page.length;
     this.done = page.length < LOG_PAGE;
+    // Pages go by `--skip`: a commit made since the last page pushes the log
+    // down, and the new page starts with commits already shown. Counting them
+    // in `fetched` keeps the next page from repeating them again.
+    const seen = new Set(this.commits.map((c) => c.hash));
+    const fresh = page.filter((c) => !seen.has(c.hash));
+    if (fresh.length > 0) {
+      const laid = layoutGraph(fresh, this.graph);
+      this.commits = [...this.commits, ...fresh];
+      this.rows = [...this.rows, ...laid.rows];
+      this.graph = laid.state;
+    }
     this.deps.changed();
   }
 
@@ -182,11 +201,11 @@ export class GitModel {
         if (!go || this.project !== project) return;
       }
 
-      let outcome: { ok: boolean; message: string; terminal: boolean };
+      let outcome: GitResult;
       try {
-        outcome = { ok: true, message: await this.call(project, action, ref, name), terminal: false };
+        outcome = { ok: true, message: await this.call(project, action, ref, name), terminal: false, action };
       } catch (e) {
-        outcome = { ok: false, ...gitFailure(e) };
+        outcome = { ok: false, ...gitFailure(e), action };
       }
       ok = outcome.ok;
       // The project changed meanwhile: its own load is running, and this outcome is not about it.
@@ -231,5 +250,6 @@ export class GitModel {
     this.rows = [];
     this.graph = undefined;
     this.done = false;
+    this.fetched = 0;
   }
 }

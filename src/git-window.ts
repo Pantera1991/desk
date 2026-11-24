@@ -50,9 +50,14 @@ export class GitWindowLink {
     this.opening = true;
     try {
       await this.listening;
-      // The window sends the project and Options itself: on `ready` (first open) or when it reports shown.
       if (this.open) await api.gitWindowHide();
-      else await api.gitWindowOpen();
+      else {
+        await api.gitWindowOpen();
+        // A window that has loaded is told now, not when (or if) it reports
+        // being shown; a new one gets it all on `ready`. `state` that follows
+        // finds the link open already and sends nothing.
+        if (this.ready && !this.open) this.opened();
+      }
     } catch (err) {
       toast(String(err), { kind: "error" });
     } finally {
@@ -71,6 +76,14 @@ export class GitWindowLink {
   /** Only to a window that is ready: `ready` and `state` send it everything fresh. */
   private send(cmd: GitCommand): void {
     if (this.ready) this.emit(cmd);
+  }
+
+  /** Shown by our own toggle: open, told (unless `ready` just did), the top bar follows. */
+  private opened(): void {
+    this.open = true;
+    if (!this.fresh) this.tell();
+    this.fresh = false;
+    this.ctx.stateChanged();
   }
 
   private tell(): void {

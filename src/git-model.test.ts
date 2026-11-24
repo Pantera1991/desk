@@ -3,6 +3,7 @@ import type { Commit, RepoRefs } from "./api";
 import { layoutGraph } from "./git-graph";
 import { busyAsker, type GitReport } from "./git-link";
 import { GitModel, LOG_PAGE } from "./git-model";
+import { offersPushInTerminal } from "./git-view";
 
 const refs = (head: string): RepoRefs => ({ head, headCommit: null, refs: [], merging: false });
 const commit = (hash: string, parents: string[] = []): Commit => ({ hash, parents, author: "a", time: 0, subject: hash });
@@ -85,6 +86,32 @@ describe("GitModel", () => {
     expect(gitLog).toHaveBeenCalledTimes(2);
   });
 
+  it("a page that overlaps the last one (a commit made meanwhile) adds no duplicate", async () => {
+    const page1 = fullPage(0);
+    // One new commit on top shifted the log: page 2 starts with page 1's last commit.
+    const page2 = [page1[LOG_PAGE - 1], commit("p1-0", ["p1-1"]), commit("p1-1")];
+    const gitLog = vi.fn(async (_p: string, skip: number) => (skip === 0 ? page1 : page2));
+    const { model } = setup({ gitLog });
+    await model.setProject("/a");
+    await model.more();
+    const hashes = model.commits.map((c) => c.hash);
+    expect(new Set(hashes).size).toBe(hashes.length);
+    expect(hashes).toHaveLength(LOG_PAGE + 2);
+    expect(model.rows).toHaveLength(LOG_PAGE + 2);
+    expect(model.rows).toEqual(layoutGraph([...page1, ...page2.slice(1)]).rows);
+  });
+
+  it("the next page skips past the duplicates too", async () => {
+    const page1 = fullPage(0);
+    const page2 = [page1[LOG_PAGE - 1], ...fullPage(1).slice(0, LOG_PAGE - 1)];
+    const gitLog = vi.fn(async (_p: string, skip: number) => (skip === 0 ? page1 : skip === LOG_PAGE ? page2 : []));
+    const { model } = setup({ gitLog });
+    await model.setProject("/a");
+    await model.more();
+    await model.more();
+    expect(gitLog).toHaveBeenLastCalledWith("/a", 2 * LOG_PAGE);
+  });
+
   it("a busy project asks before checkout", async () => {
     const { model, api, busy, confirm } = setup();
     busy.mockResolvedValue(true);
@@ -105,7 +132,30 @@ describe("GitModel", () => {
     const { model } = setup({ gitPush: vi.fn(() => Promise.reject({ message: "needs ssh", terminal: true })) });
     await model.setProject("/a");
     await model.run("push");
-    expect(model.result).toEqual({ ok: false, message: "needs ssh", terminal: true });
+    expect(model.result).toEqual({ ok: false, message: "needs ssh", terminal: true, action: "push" });
+    expect(offersPushInTerminal(model.result)).toBe(true);
+  });
+
+  it("a fetch that needs a terminal shows its message and offers no push", async () => {
+    const { model } = setup({ gitFetch: vi.fn(() => Promise.reject({ message: "auth failed", terminal: true })) });
+    await model.setProject("/a");
+    await model.run("fetch");
+    expect(model.result).toEqual({ ok: false, message: "auth failed", terminal: true, action: "fetch" });
+    expect(offersPushInTerminal(model.result)).toBe(false);
+  });
+
+  it("the same project again keeps the result and loads nothing", async () => {
+    const gitLog = vi.fn(async () => [commit("a")]);
+    const { model, gitRefs } = setup({ gitLog, gitPush: vi.fn(() => Promise.reject({ message: "needs ssh", terminal: true })) });
+    await model.setProject("/a");
+    await model.run("push");
+    const result = model.result;
+    gitRefs.mockClear();
+    gitLog.mockClear();
+    await model.setProject("/a");
+    expect(model.result).toBe(result);
+    expect(gitRefs).not.toHaveBeenCalled();
+    expect(gitLog).not.toHaveBeenCalled();
   });
 
   it("success reports changed and reloads", async () => {
@@ -115,7 +165,7 @@ describe("GitModel", () => {
     await model.run("newBranch", undefined, "feat");
     expect(api.gitCreateBranch).toHaveBeenCalledWith("/a", "feat");
     expect(gitRefs).toHaveBeenCalledOnce();
-    expect(model.result).toEqual({ ok: true, message: "ok", terminal: false });
+    expect(model.result).toEqual({ ok: true, message: "ok", terminal: false, action: "newBranch" });
     expect(report).toHaveBeenCalledWith({ op: "changed", project: "/a" });
     expect(changed).toHaveBeenCalled();
   });
@@ -149,7 +199,7 @@ describe("GitModel", () => {
     const { model, report } = setup({ gitFetch: vi.fn(() => Promise.reject("no network")) });
     await model.setProject("/a");
     await model.run("fetch");
-    expect(model.result).toEqual({ ok: false, message: "no network", terminal: false });
+    expect(model.result).toEqual({ ok: false, message: "no network", terminal: false, action: "fetch" });
     expect(report).not.toHaveBeenCalled();
   });
 
@@ -174,7 +224,7 @@ describe("GitModel", () => {
     await model.setProject("/a");
     changed.mockClear();
     model.fail("boom");
-    expect(model.result).toEqual({ ok: false, message: "boom", terminal: false });
+    expect(model.result).toEqual({ ok: false, message: "boom", terminal: false, action: null });
     model.clearResult();
     expect(model.result).toBeNull();
     expect(changed).toHaveBeenCalledTimes(2);

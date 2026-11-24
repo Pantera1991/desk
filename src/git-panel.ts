@@ -7,7 +7,17 @@ import { menuSpot } from "./filetree";
 import type { GitReport } from "./git-link";
 import type { GitModel } from "./git-model";
 import { branchTree, commitDate, gitFailure, labelsByCommit, type GitAction } from "./git-refs";
-import { graphWidth, listChange, menuItems, pageState, rowSvg, tipOf, treeRows, type TreeRow } from "./git-view";
+import {
+  graphWidth,
+  listChange,
+  menuItems,
+  offersPushInTerminal,
+  pageState,
+  rowSvg,
+  tipOf,
+  treeRows,
+  type TreeRow,
+} from "./git-view";
 import { t } from "./i18n";
 import { escapeHtml } from "./tile";
 import { textBox } from "./ui";
@@ -80,7 +90,7 @@ export class GitPanel {
       else if (a === "refresh") {
         this.model.clearResult();
         this.guard(this.model.reload());
-      } else if (a === "pushInTerminal" && this.model.project !== null) {
+      } else if (a === "pushInTerminal" && this.model.project !== null && offersPushInTerminal(this.model.result)) {
         this.say({ op: "pushInTerminal", project: this.model.project });
       }
     });
@@ -144,12 +154,13 @@ export class GitPanel {
 
     this.banner.hidden = !m.refs?.merging;
     this.banner.textContent = t("gitWin.merging");
-    const said = m.result ?? (m.error !== null && state === "repo" ? { ok: false, message: m.error, terminal: false } : null);
-    this.result.hidden = !said?.message && !said?.terminal;
+    const said = m.result ?? (m.error !== null && state === "repo" ? { ok: false, message: m.error, terminal: false, action: null } : null);
+    const offer = offersPushInTerminal(said);
+    this.result.hidden = !said?.message && !offer;
     this.result.classList.toggle("fail", !!said && !said.ok);
     this.result.querySelector(".git-msg")!.textContent = said?.message ?? "";
     const push = this.result.querySelector<HTMLButtonElement>('[data-a="pushInTerminal"]')!;
-    push.hidden = !said?.terminal;
+    push.hidden = !offer;
     push.textContent = t("gitWin.pushInTerminal");
     push.disabled = running;
 
@@ -189,7 +200,7 @@ export class GitPanel {
 
   private renderList(): void {
     const m = this.model;
-    const now ={ refs: m.refs, commits: m.commits };
+    const now = { refs: m.refs, commits: m.commits };
     const change = listChange(this.drawn, now);
     if (change === "same") return;
     const from = change === "append" ? this.drawn!.commits.length : 0;

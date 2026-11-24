@@ -131,6 +131,37 @@ describe("GitWindowLink", () => {
     expect(link.isOpen).toBe(true);
   });
 
+  it("opening a loaded window sends the project and Options once, without waiting for state", async () => {
+    const { link, c } = await make();
+    say({ op: "ready" });
+    say({ op: "state", open: false });
+    m.emitTo.mockClear();
+    await link.toggle();
+    expect(m.gitWindowOpen).toHaveBeenCalledTimes(1);
+    expect(link.isOpen).toBe(true);
+    expect(c.stateChanged).toHaveBeenCalledTimes(1);
+    expect(sent()).toEqual([
+      { op: "settings", settings },
+      { op: "project", project: "/p" },
+    ]);
+    say({ op: "state", open: true });
+    say({ op: "state", open: true });
+    expect(sent()).toHaveLength(2);
+    expect(c.stateChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("an open right after ready does not send the project twice", async () => {
+    const { link } = await make();
+    say({ op: "ready" });
+    await link.toggle();
+    say({ op: "state", open: true });
+    expect(sent()).toEqual([
+      { op: "settings", settings },
+      { op: "project", project: "/p" },
+    ]);
+    expect(link.isOpen).toBe(true);
+  });
+
   it("after a main page reload an open window is found open", async () => {
     const c = ctx();
     const link = new GitWindowLink(c);

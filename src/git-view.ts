@@ -121,6 +121,11 @@ export function listChange(
   return "full";
 }
 
+/** "Push in a terminal" belongs to a push that failed for want of a terminal, never to a fetch. */
+export function offersPushInTerminal(r: { ok: boolean; terminal: boolean; action: GitAction | "fetch" | null } | null): boolean {
+  return r !== null && !r.ok && r.terminal && r.action === "push";
+}
+
 /** What the page shows: a hint line, nothing yet, or the repository. */
 export function pageState(m: {
   project: string | null;

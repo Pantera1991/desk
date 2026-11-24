@@ -8,6 +8,7 @@ import {
   laneX,
   listChange,
   menuItems,
+  offersPushInTerminal,
   pageState,
   rowSvg,
   ROW_H,
@@ -166,6 +167,16 @@ describe("listChange", () => {
     expect(listChange({ refs, commits: first }, { refs: repo("dev", []), commits: first })).toBe("full");
     expect(listChange({ refs, commits: first }, { refs, commits: [commit("a"), commit("b"), commit("c")] })).toBe("full");
     expect(listChange({ refs, commits: [] }, { refs, commits: first })).toBe("full");
+  });
+});
+
+describe("offersPushInTerminal", () => {
+  it("only for a push that failed needing a terminal", () => {
+    expect(offersPushInTerminal({ ok: false, terminal: true, action: "push" })).toBe(true);
+    expect(offersPushInTerminal({ ok: false, terminal: true, action: "fetch" })).toBe(false);
+    expect(offersPushInTerminal({ ok: false, terminal: false, action: "push" })).toBe(false);
+    expect(offersPushInTerminal({ ok: false, terminal: true, action: null })).toBe(false);
+    expect(offersPushInTerminal(null)).toBe(false);
   });
 });
 
