@@ -144,6 +144,19 @@ fn head_commit(work_tree: &Path) -> Option<String> {
     run(work_tree, &["rev-parse", "-q", "--verify", "HEAD"]).ok().map(|h| h.trim().to_string())
 }
 
+/// What `git merge` is given: git copies it into the commit subject
+/// ("Merge branch 'dev'"), so the short name, unless git would resolve it to
+/// another ref (a tag named like the branch wins): then the full refname.
+fn merge_name<'a>(work_tree: &Path, full: &'a str, short: &'a str) -> &'a str {
+    if short.starts_with('-') {
+        return full;
+    }
+    match run(work_tree, &["rev-parse", "--symbolic-full-name", short]) {
+        Ok(out) if out.trim() == full => short,
+        _ => full,
+    }
+}
+
 /// Merges a branch or tag from `refs()` into the current branch.
 pub fn merge(work_tree: &Path, refname: &str) -> Outcome {
     if refname.starts_with('-') {
@@ -154,8 +167,8 @@ pub fn merge(work_tree: &Path, refname: &str) -> Outcome {
     let short = found.short.clone();
     let current = all.head.clone().unwrap_or_else(|| "HEAD".to_string());
     let before = head_commit(work_tree);
-    // The full refname: a tag named like the branch must not be merged instead.
-    match run(work_tree, &["merge", "--no-edit", "--end-of-options", &found.name]) {
+    let name = merge_name(work_tree, &found.name, &short);
+    match run(work_tree, &["merge", "--no-edit", "--end-of-options", name]) {
         Ok(_) => {
             if head_commit(work_tree) == before {
                 Ok(tr!(format!("{current} ma już wszystko z {short}"), format!("{current} already has everything from {short}")))
@@ -517,6 +530,19 @@ mod tests {
         assert!(!err.message.is_empty());
         assert!(!refs(d).unwrap().merging);
         assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), "dirty");
+    }
+
+    #[test]
+    fn merge_commit_names_the_branch_by_its_short_name() {
+        let tmp = two_branches();
+        let d = tmp.path();
+        run(d, &["switch", "-q", "-c", "other"]).unwrap();
+        commit(d, "o.txt", "o", "other");
+        run(d, &["switch", "-q", "main"]).unwrap();
+        commit(d, "m.txt", "m", "main");
+        merge(d, "refs/heads/other").unwrap();
+        let subject = run(d, &["log", "-1", "--format=%s"]).unwrap();
+        assert_eq!(subject.trim(), "Merge branch 'other'");
     }
 
     #[test]
