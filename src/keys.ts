@@ -34,6 +34,7 @@ export type Action =
   | { type: "settings" }
   | { type: "quit" }
   | { type: "preview" }
+  | { type: "search" }
   | { type: "font"; step: 1 | -1 | 0 };
 
 export interface KeyLike {
@@ -56,6 +57,8 @@ export interface Binding {
   mac: string[];
   /** Off macOS when not derived from `mac` ([] = none). */
   other?: string[];
+  /** `other` on Linux also with Start as ⌘ (layout.superKeys). */
+  keepOther?: boolean;
 }
 
 /** Every shortcut that can be changed, in the order Options lists them. */
@@ -92,6 +95,9 @@ export const BINDINGS: Binding[] = [
   { id: "fontUp", group: "terminal", action: { type: "font", step: 1 }, mac: ["Super+Equal"] },
   { id: "fontDown", group: "terminal", action: { type: "font", step: -1 }, mac: ["Super+Minus"] },
   { id: "fontReset", group: "terminal", action: { type: "font", step: 0 }, mac: ["Super+Digit0"] },
+  // Search in the terminal's history (term-search.ts); ⌘F is the files panel.
+  // macOS's own ⌃⌘F (full screen) is gone from desk's Window menu for it.
+  { id: "search", group: "terminal", action: { type: "search" }, mac: ["Super+Control+KeyF"], other: ["Control+Alt+KeyF"], keepOther: true },
 ];
 
 /** Shortcuts that stay as they are, written for macOS, by group. */
@@ -171,7 +177,7 @@ const GNOME_TAKES = new Set(["Super+KeyP", "Super+KeyL", "Super+KeyS", "Super+Ke
 
 function defaults(b: Binding, platform: Platform): string[] {
   if (platform === "mac") return b.mac;
-  if (platform === "linux" && superKeys && b.mac.length && !b.mac.some((a) => GNOME_TAKES.has(a))) return b.mac;
+  if (platform === "linux" && superKeys && !b.keepOther && b.mac.length && !b.mac.some((a) => GNOME_TAKES.has(a))) return b.mac;
   return b.other ?? b.mac.map((a) => a.replace("Super", "Control+Shift"));
 }
 

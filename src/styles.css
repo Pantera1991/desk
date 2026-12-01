@@ -4069,3 +4069,23 @@ p.up-model {
 .tree-menu .keys {
   color: var(--dim);
 }
+
+/* ---- Terminal search bar (term-search.ts): the editor's search bar
+   (.desk-search above), floating at the top right of a tile's terminal ---- */
+.term-search {
+  position: absolute;
+  z-index: 5;
+  top: calc(6px * var(--ui-scale));
+  right: calc(14px * var(--ui-scale));
+  width: min(calc(340px * var(--ui-scale)), calc(100% - 28px));
+  padding: calc(4px * var(--ui-scale)) calc(5px * var(--ui-scale));
+  font-size: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line-hi);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.22);
+}
+
+.term-search[hidden] {
+  display: none;
+}

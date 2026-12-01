@@ -60,6 +60,7 @@ import { DockerPanel } from "./docker-panel";
 import { UploadPanel } from "./upload-panel";
 import { blockedDeploy, findDockerSession } from "./docker-view";
 import { seedText } from "./find-view";
+import { setSearchInTmux } from "./term-search";
 import { blockedUpload, closePlan, findUploadSession, openPlan, quitPlan } from "./upload-view";
 import {
   DEFAULT_EMERGENCY,
@@ -574,6 +575,7 @@ export class App {
     for (const s of boot.states) this.hook.set(s.slug, s);
     for (const s of boot.sessions) this.running.add(keyOf(s));
     this.tmuxMissing = boot.tmuxMissing;
+    setSearchInTmux(boot.persistent);
     if (boot.tmuxMissing) {
       const install = PLATFORM === "mac" ? "brew install tmux" : "sudo apt install tmux";
       toast(t("app.noTmux", { install }), { kind: "warn", ms: 15000, topic: "sessions" });
@@ -2559,6 +2561,17 @@ export class App {
       case "files":
         this.side.showFiles();
         break;
+      case "search": {
+        const tile = this.tiles.get(this.active ?? "");
+        if (!tile) {
+          toast(t("app.pickTileFirst"));
+          break;
+        }
+        // A folded tile shows no terminal: unfold it first.
+        if (tile.isMinimized) this.toggleMinimized(tile.key);
+        tile.openSearch(seedText(tile.selectedText()));
+        break;
+      }
       case "findInFiles": {
         this.side.showFind(seedText(this.tiles.get(this.active ?? "")?.selectedText()));
         break;

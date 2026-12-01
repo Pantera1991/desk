@@ -136,6 +136,7 @@ Zmieniają okno i terminale od razu.
 | **Kopiuj i wklej** | Zaznaczenie trafia do schowka (także z tmux). ⌘C / ⌘V, a na Windows i Linuksie Ctrl⇧C / Ctrl⇧V. Program zmieni schowek tylko do 3 s po Twoim kliknięciu albo klawiszu w kafelku (np. `/copy` w Claude), każda zmiana pokazuje komunikat, a czytać schowka nie może. |
 | **Komunikaty** | W prawym górnym rogu, pod paskiem, najnowszy na górze. Ikona i kolor mówią, czy to potwierdzenie, informacja, ostrzeżenie czy błąd. Błąd zostaje, aż go zamkniesz, i ma „Kopiuj błąd”; reszta znika sama (cienki pasek pokazuje, ile zostało, a najechanie wstrzymuje). Niektóre mają przycisk, np. „Przywróć” sesję, która się skończyła, albo „Zainstaluj” nową wersję. Dzwonek w dolnym pasku liczy ostrzeżenia i błędy, które mogły umknąć (czerwona kropka: błąd), i otwiera listę ostatnich 50 komunikatów z godziną. Przyciski nad listą (Sesje, Projekty, Temperatura, Kawa, Aktualizacje, Schowek, Inne, z liczbą przy każdym) pokazują komunikaty tylko z jednego tematu, a „Wyczyść widoczne” usuwa tylko je, np. same „Skopiowano do schowka”. |
 | **Czcionka** | ⌘= większa, ⌘- mniejsza, ⌘0 zwykła. Rozmiar w px ustawisz też w Opcjach. |
+| **Szukaj w terminalu** | ⌃⌘F (Ctrl+Alt+F na Windows i Linuksie): pasek w prawym górnym rogu kafelka szuka w całej historii sesji, nie tylko na ekranie. ↵ idzie wyżej (starsze), ⇧↵ niżej (nowsze), licznik mówi, ile jest trafień. Małe litery: bez względu na wielkość liter, z wielką literą: dokładnie. Tekst zaznaczony w terminalu trafia od razu do pola. Esc albo pierwszy klawisz wpisany w terminal zamyka pasek i wraca do bieżącego wyjścia. W sesjach tmux szuka sam tmux (tryb kopiowania, do 50 000 linii), na Windows terminal desk. |
 | **Pliki** | ⌘F: drzewo plików projektu (z `git ls-files`, bez `node_modules`). Filtr po nazwie, `?tekst` szuka w treści. Klik pokazuje plik w podglądzie, dwuklik otwiera edytor. Folder ma akcje: dodaj do sesji (`@ścieżka`), terminal tutaj, pokaż w Finderze. |
 | **Uruchom** | ⌘U albo ▶: skrypty z `package.json` (pnpm/yarn/npm/bun według lockfile), `cargo run`/`test`, cele `Makefile`, `docker compose up`, Django. Link `localhost` z wyjścia otwiera podgląd. |
 | **Kawa** | ⌘K: komputer nie zaśnie. Drugie ⌘K: także przy zamkniętej klapce. Wyłącza się sama przy przegrzaniu albo baterii ≤15%. Działa na macOS, Windows i Linuksie. |
@@ -161,6 +162,7 @@ Zmieniają okno i terminale od razu.
 | ⌘W | podgląd obok | **Terminal** | |
 | ⌘K | kawa | ⌘= / ⌘- / ⌘0 | czcionka większa / mniejsza / zwykła |
 | ⌘B | blokada | ⌘C / ⌘V | kopiuj zaznaczenie / wklej |
+| | | ⌃⌘F | szukaj w terminalu (Ctrl+Alt+F na Windows i Linuksie) |
 | ⌘` | dropdown z góry ekranu | | |
 | ⌘O | opcje | | |
 | ⏻ | zamknij desk z dropdownu (z potwierdzeniem; skrót przypiszesz w Opcjach) | | |
@@ -168,6 +170,7 @@ Zmieniają okno i terminale od razu.
 W palecie: ↵ otwiera, ⌘↵ włącza lub wyłącza autostart, ⌘⌫ zabija sesję, Tab wybiera agenta.
 Zwykłe Esc trafia do terminala, więc dalej przerywa Claude. desk zamyka się z menu (desk › Quit desk), a w dropdownie przyciskiem ⏻ na górnym pasku.
 ⌘⇧Q desk przejmuje, zanim zrobi to macOS, więc skrót nie wylogowuje z systemu.
+⌃⌘F to w macOS zwykle pełny ekran okna: w desk szuka w terminalu, a pełny ekran zostaje w menu Window (bez skrótu) i pod zielonym przyciskiem okna.
 
 Wszystkie poza ⌘1–9, kopiuj / wklej, klawiszami palety i ⌘S w edytorze zmienisz w Opcje → Skróty.
 Na Windows i Linuksie ⌘ to Ctrl⇧ (Ctrl⇧P, Ctrl⇧D...), a zabicie sesji to Ctrl⇧⌫.

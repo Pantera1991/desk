@@ -660,6 +660,27 @@ fn pty_close(app: State<App>, id: u32) {
     app.sessions.close(id);
 }
 
+/// The terminal search (⌃⌘F) in a tmux session's history. Async: it runs
+/// tmux, which must not hold up the main thread.
+#[tauri::command(async)]
+fn term_search(
+    app: State<App>,
+    lock: State<lock::Lock>,
+    slug: String,
+    text: String,
+    step: tmux::SearchStep,
+) -> Result<tmux::SearchFound, String> {
+    if lock.is_locked() {
+        return Err(tr!("desk jest zablokowany", "desk is locked").into());
+    }
+    app.sessions.search(&slug, &text, step)
+}
+
+#[tauri::command(async)]
+fn term_search_end(app: State<App>, slug: String) {
+    app.sessions.end_search(&slug);
+}
+
 #[tauri::command]
 fn save_layout(app: State<App>, guard: State<thermal::Guard>, layout: layout::Layout) -> Result<(), String> {
     guard.configure(
@@ -1034,13 +1055,15 @@ pub(crate) fn menu(app: &AppHandle, locked: bool) -> tauri::Result<Menu<tauri::W
             &PredefinedMenuItem::paste(app, None)?,
         ],
     )?;
+    // Full screen without a key: macOS's own (⌃⌘F) is desk's terminal search
+    // (keys.ts), and the menu would take it before the page sees it.
     let window = Submenu::with_items(
         app,
         "Window",
         true,
         &[
             &PredefinedMenuItem::minimize(app, None)?,
-            &PredefinedMenuItem::fullscreen(app, None)?,
+            &MenuItem::with_id(app, "fullscreen", "Toggle Full Screen", true, None::<&str>)?,
         ],
     )?;
     Menu::with_items(app, &[&app_menu, &edit, &window])
@@ -1076,6 +1099,11 @@ pub fn run() {
         builder.menu(|app| menu(app, false)).on_menu_event(|app, event| {
             if event.id() == "quit" {
                 app.exit(0);
+            } else if event.id() == "fullscreen" {
+                // The window in front, as macOS's own item did: desk or the files window.
+                if let Some(w) = app.webview_windows().into_values().find(|w| w.is_focused().unwrap_or(false)) {
+                    let _ = w.set_fullscreen(!w.is_fullscreen().unwrap_or(false));
+                }
             }
         })
     } else {
@@ -1159,6 +1187,8 @@ pub fn run() {
             pty_write,
             pty_resize,
             pty_close,
+            term_search,
+            term_search_end,
             save_layout,
             tile_info,
             git_branches,

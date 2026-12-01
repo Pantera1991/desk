@@ -349,8 +349,23 @@ export interface Bootstrap {
   layoutPath: string;
   /** Where "new project" suggests creating folders until one is chosen. */
   projectsDir: string;
+  /** Sessions live in tmux and outlive desk; false for desk's own (Windows). */
+  persistent: boolean;
   /** macOS or Linux without tmux: sessions end when desk closes. */
   tmuxMissing: boolean;
+}
+
+/** Where the terminal search goes from where it is (tmux.rs `SearchStep`). */
+export type SearchStep = "first" | "older" | "newer";
+
+/** What the terminal search found in a tmux session's history. */
+export interface SearchFound {
+  /** The pane shows a match: tmux scrolled to it and marks it. */
+  found: boolean;
+  /** Matches in the whole history; null when none or tmux older than 3.5. */
+  count: number | null;
+  /** tmux stopped counting: at least `count`. */
+  partial: boolean;
 }
 
 export interface TileInfo {
@@ -686,6 +701,10 @@ export const api = {
   droppedPaths: () => invoke<string[]>("dropped_paths"),
   ptyResize: (id: number, cols: number, rows: number) => invoke<void>("pty_resize", { id, cols, rows }),
   ptyClose: (id: number) => invoke<void>("pty_close", { id }),
+  /** Search a tmux session's history (copy mode) for `text`. */
+  termSearch: (slug: string, text: string, step: SearchStep) => invoke<SearchFound>("term_search", { slug, text, step }),
+  /** The search is over: the session's pane back to its live output. */
+  termSearchEnd: (slug: string) => invoke<void>("term_search_end", { slug }),
   thermalStatus: () => invoke<ThermalStatus>("thermal_status"),
   /** After an emergency stop; rejected, with the reason, while the CPU is still too hot. */
   thermalResume: () => invoke<ThermalStatus>("thermal_resume"),

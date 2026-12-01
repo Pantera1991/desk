@@ -22,6 +22,7 @@ import { linkTarget, rowLinks, webLink, type Row } from "./links";
 import { agentLabel, keyOf, type Spec } from "./sessions";
 import { PromptPill, ScreenHold, hasDraft, pillSpot, promptAiOn, readPrompt, type PromptAiStatus } from "./prompt-pill";
 import { isShiftEnter, NEWLINE } from "./newline";
+import { searchInTmux, TermSearch, TmuxSearch, XtermSearch } from "./term-search";
 
 /** Rows looked at above and below a hovered one for a wrapped path. */
 const LINK_ROWS = 4;
@@ -141,6 +142,8 @@ export class Tile {
     (held, news) => this.onHold(held, news),
   );
   private fade: HTMLElement;
+  /** The terminal search (⌃⌘F, term-search.ts). */
+  private search: TermSearch;
 
   constructor(
     spec: Spec,
@@ -183,7 +186,11 @@ export class Tile {
     this.fade = document.createElement("div");
     this.fade.className = "prompt-fade";
     this.fade.hidden = true;
-    this.body.append(this.pill.el, this.fade);
+    this.search = new TermSearch({
+      engine: (report) => (searchInTmux() ? new TmuxSearch(() => this.slug, report) : new XtermSearch(this.term, report)),
+      closed: () => this.focus(),
+    });
+    this.body.append(this.pill.el, this.fade, this.search.el);
     this.setTitles();
 
     const header = this.el.querySelector("header")!;
@@ -308,6 +315,7 @@ export class Tile {
         if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === "KeyG") this.beginRewrite();
       }
       if (actionFor(e)) return false; // app shortcut, handled by the window listener
+      if (this.search.isOpen && !this.searchKey(e)) return false;
       // Copy and paste: ⌘C / ⌘V, or Ctrl+Shift+C / V off macOS (plain Ctrl+C goes to the program).
       const clip =
         PLATFORM === "mac" ? e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey : e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey;
@@ -404,6 +412,29 @@ export class Tile {
     // old size and leave the rest of the tile empty.
     if (this.term.cols !== cols || this.term.rows !== rows) void api.ptyResize(this.ptyId, this.term.cols, this.term.rows);
     this.onAction(this, "attached");
+  }
+
+  /** ⌃⌘F: the search bar over the terminal, with `seed` (the selection) as its text. */
+  openSearch(seed?: string): void {
+    this.search.open(seed);
+  }
+
+  /**
+   * A key for the terminal while the search bar is open; false drops it. Esc
+   * closes the bar and never reaches the program (in Claude it stops a turn).
+   * A tmux pane is in copy mode meanwhile, where typing does nothing: the first
+   * key closes the search and is dropped, as in tmux. desk's own terminals
+   * (no tmux) get it.
+   */
+  private searchKey(e: KeyboardEvent): boolean {
+    const esc = e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+    if (!esc && !typesText(e)) return true;
+    const drop = esc || searchInTmux();
+    if (e.type === "keydown") {
+      if (drop) e.preventDefault(); // no keypress or typed text after it either
+      void this.search.close();
+    }
+    return !drop;
   }
 
   /** The text selected in the terminal ("" when none). */
@@ -675,6 +706,7 @@ export class Tile {
   /** Header tooltips and state in the current language (Options changed it). */
   relabel(): void {
     this.setTitles();
+    this.search.relabel();
     this.render();
   }
 
@@ -758,6 +790,7 @@ export class Tile {
     this.disposed = true;
     this.hold.cancel();
     this.pill.dispose();
+    this.search.dispose();
     this.resizeObs.disconnect();
     window.removeEventListener("mouseup", this.released, true);
     if (this.ptyId !== null) void api.ptyClose(this.ptyId);

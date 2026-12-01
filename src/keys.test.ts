@@ -55,6 +55,17 @@ describe("actionFor", () => {
     expect(actionFor({ ...other, altKey: false }, "linux")).toEqual({ type: "files" }); // Ctrl+Shift+F stays the files panel's
   });
 
+  it("the terminal search is ⌃⌘F on mac and Ctrl+Alt+F elsewhere", () => {
+    const search = { type: "search" };
+    expect(actionFor({ key: "f", code: "KeyF", metaKey: true, ctrlKey: true, shiftKey: false, altKey: false }, "mac")).toEqual(search);
+    expect(mac(k("f"))).toEqual({ type: "files" }); // ⌘F stays the files panel's
+    const other = { key: "f", code: "KeyF", metaKey: false, ctrlKey: true, shiftKey: false, altKey: true };
+    expect(actionFor(other, "windows")).toEqual(search);
+    expect(actionFor(other, "linux")).toEqual(search);
+    expect(keyText("search", "mac")).toBe("⌃⌘F");
+    expect(keyText("search", "windows")).toBe("Ctrl+Alt+F");
+  });
+
   it("leaves terminal keys alone", () => {
     expect(mac(k("Escape", { metaKey: false }))).toBeNull();
     expect(mac(k("c"))).toBeNull(); // copy
@@ -216,6 +227,16 @@ describe("the Start (Super) key on Linux", () => {
       for (const id of ["palette", "arrange", "sessions", "new", "sub", "settings"]) expect(keyText(id, "linux")).toMatch(/^Ctrl⇧/);
       expect(win("KeyP")).toBeNull();
       expect(actionFor({ key: "P", code: "KeyP", metaKey: false, shiftKey: true, altKey: false, ctrlKey: true }, "linux")).toEqual({ type: "palette" });
+    } finally {
+      setSuperKeys(false);
+    }
+  });
+
+  it("keeps Ctrl+Alt+F for the terminal search, as asked for Linux", () => {
+    setSuperKeys(true);
+    try {
+      expect(keyText("search", "linux")).toBe("Ctrl+Alt+F");
+      expect(actionFor({ key: "f", code: "KeyF", metaKey: false, shiftKey: false, altKey: true, ctrlKey: true }, "linux")).toEqual({ type: "search" });
     } finally {
       setSuperKeys(false);
     }

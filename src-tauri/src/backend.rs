@@ -6,7 +6,7 @@
 
 use crate::native::Native;
 use crate::pty::{PtyExit, PtyManager};
-use crate::tmux::{SessionInfo, Tmux};
+use crate::tmux::{SearchFound, SearchStep, SessionInfo, Tmux};
 use std::path::Path;
 use std::sync::Arc;
 use tauri::ipc::{Channel, Response};
@@ -145,6 +145,22 @@ impl Backend {
         match self {
             Self::Tmux { ptys, .. } => ptys.resize(id, cols, rows),
             Self::Native(n) => n.resize(id, cols, rows),
+        }
+    }
+
+    /// The terminal search in a session's history (see `Tmux::search`).
+    /// Native sessions have theirs in the tile's terminal (term-search.ts).
+    pub fn search(&self, slug: &str, text: &str, step: SearchStep) -> Result<SearchFound, String> {
+        match self {
+            Self::Tmux { tmux, .. } => tmux.search(slug, text, step),
+            Self::Native(_) => Err("native sessions are searched in the terminal".into()),
+        }
+    }
+
+    /// See `Tmux::end_search`.
+    pub fn end_search(&self, slug: &str) {
+        if let Self::Tmux { tmux, .. } = self {
+            tmux.end_search(slug);
         }
     }
 
