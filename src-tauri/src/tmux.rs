@@ -17,7 +17,9 @@ set -g history-limit 50000
 set -g default-terminal tmux-256color
 set -as terminal-features ',xterm-256color:RGB:extkeys:clipboard'
 set -s extended-keys on
-set -g allow-passthrough on
+# -q: tmux before 3.3 has no allow-passthrough, and one error in this file
+# opens the first pane in a view of the errors (Ubuntu 22.04 has tmux 3.2a).
+set -gq allow-passthrough on
 set -g focus-events on
 set -g set-clipboard on
 set -g window-size latest
