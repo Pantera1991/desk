@@ -32,6 +32,8 @@
     "allow-grep-files",
     "allow-read-project-text",
     "allow-open-file-at",
+    "allow-open-with-editor",
+    "allow-check-external-editors",
     "allow-check-file-editor",
     "allow-reveal-path",
     "allow-copy-file",

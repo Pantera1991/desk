@@ -4,7 +4,8 @@
 // Rust where that box is, and edits text files in desk's own window.
 
 import { listen } from "@tauri-apps/api/event";
-import { api, type PreviewBounds } from "./api";
+import { api, type ExternalEditor, type PreviewBounds } from "./api";
+import { editorFor } from "./external-editors";
 import { t } from "./i18n";
 import { keysIn } from "./keys";
 import { PLATFORM, shortcut } from "./platform";
@@ -33,6 +34,8 @@ export interface SideContext {
   linkClick(): string;
   /** The program that opens files at a line, "" = the panel's own editor (Layout.fileEditor). */
   fileEditor(): string;
+  /** Programs that open files outside desk, with their extensions (Layout.externalEditors). */
+  externalEditors(): ExternalEditor[];
 }
 
 
@@ -163,6 +166,8 @@ export class Side implements Panel {
       edit: (rel) => void this.openAt(rel, 1, this.tree.project ?? undefined),
       copy: (rel) => void this.copyFile(rel),
       paste: (dir) => void this.pasteFiles(dir),
+      editors: () => this.ctx.externalEditors().map((e) => e.name),
+      openWith: (rel, editor) => void this.openWith(rel, editor),
     });
     if (!this.detached) {
       const find: FindPanel = new FindPanel({
@@ -271,6 +276,13 @@ export class Side implements Panel {
   }
 
   /** A file of the tree's project to the clipboard, as a file to paste. */
+  /** The tree's "Open in …": the file in an external editor from Options. */
+  private async openWith(rel: string, editor: string): Promise<void> {
+    const project = this.tree.project;
+    if (!project) return;
+    await api.openWithEditor(editor, project, rel).catch((err) => toast(String(err), { kind: "error" }));
+  }
+
   private async copyFile(rel: string): Promise<void> {
     const project = this.tree.project;
     if (!project) return;
@@ -500,13 +512,14 @@ export class Side implements Panel {
   }
 
   /**
-   * A project file (relative path) at `line`: in the panel's editor, or in the
-   * program set in Options (Layout.fileEditor).
+   * A project file (relative path) at `line`: in the program Options give its
+   * extension (Layout.externalEditors), else in the panel's editor or the
+   * program set there (Layout.fileEditor).
    */
   async openAt(file: string, line: number, project?: string): Promise<void> {
     project ??= this.ctx.project() ?? this.tree.project ?? undefined;
     if (!project) return;
-    if (editorChoice(this.ctx.fileEditor()) === "program") {
+    if (editorFor(file, this.ctx.externalEditors()) || editorChoice(this.ctx.fileEditor()) === "program") {
       await api.openFileAt(project, file, line).catch((err) => toast(String(err), { kind: "error" }));
       return;
     }

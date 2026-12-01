@@ -286,6 +286,7 @@ export class App {
       browser: () => this.layout?.browser ?? "auto",
       linkClick: () => this.layout?.linkClick ?? "desk",
       fileEditor: () => this.layout?.fileEditor ?? "",
+      externalEditors: () => this.layout?.externalEditors ?? [],
     });
     this.side = this.sidePanel;
     root.querySelector(".middle")!.append(this.dockerPanel.el, this.uploadPanel.el, this.side.el);
@@ -478,6 +479,13 @@ export class App {
         await this.saveNow();
       },
       setAccounts: (change) => this.setAccounts(change),
+      setExternalEditors: (editors) => {
+        this.layout.externalEditors = editors;
+        this.filesWindow?.settingsChanged();
+        // Rust reads them from layout.json when it opens a file: on disk at once.
+        clearTimeout(this.saveTimer);
+        return this.persist();
+      },
       setDockerHosts: (hosts) => {
         this.layout.dockerHosts = hosts;
         this.renderChrome();
@@ -611,6 +619,7 @@ export class App {
       superKeys: boot.layout.superKeys ?? false,
       tmuxMenu: boot.layout.tmuxMenu ?? false,
       fileEditor: boot.layout.fileEditor ?? "",
+      externalEditors: boot.layout.externalEditors ?? [],
       filesWindow: boot.layout.filesWindow ?? false,
       treeLeft: boot.layout.treeLeft ?? false,
       thermalMode: boot.layout.thermalMode ?? "slow",
@@ -1892,6 +1901,7 @@ export class App {
       browser: l.browser,
       linkClick: l.linkClick,
       fileEditor: l.fileEditor,
+      externalEditors: l.externalEditors,
       language: l.language,
       theme: l.theme,
       uiScale: l.uiScale,

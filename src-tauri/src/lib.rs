@@ -18,6 +18,7 @@ pub mod drag;
 pub mod dropdown;
 pub mod env;
 pub mod file_clipboard;
+pub mod external_editor;
 pub mod file_editor;
 pub mod files_window;
 pub mod core_temps;
@@ -613,8 +614,9 @@ uruchamiaj poleceń, chyba że wyraźnie o to poproszę.
 ";
 
 #[tauri::command]
-fn open_external(url: String, browser: Option<String>) -> Result<(), String> {
-    preview::open_external(&url, browser.as_deref().unwrap_or("auto"))
+fn open_external(app: State<'_, App>, url: String, browser: Option<String>) -> Result<(), String> {
+    let editors = layout::load(&app.layout_path).external_editors;
+    preview::open_external(&url, browser.as_deref().unwrap_or("auto"), &editors)
 }
 
 /// desk's window. Not `get_webview_window("main")`: that finds nothing once
@@ -768,14 +770,36 @@ async fn read_project_text(path: String, file: String) -> Result<String, String>
         .map_err(|e| e.to_string())?
 }
 
-/// Open a project file at a line in the editor chosen in Options, no shell.
+/// Open a project file at a line in the program Options give its extension
+/// (external_editor.rs), else in the file editor chosen there; no shell.
 #[tauri::command]
 fn open_file_at(app: State<'_, App>, path: String, file: String, line: u32) -> Result<(), String> {
-    let cmd = layout::load(&app.layout_path).file_editor;
+    let layout = layout::load(&app.layout_path);
+    if let Some(editor) = external_editor::for_file(&layout.external_editors, Path::new(&file)) {
+        let full = project::inside(Path::new(&path), &file)?;
+        return external_editor::open(editor, &env::home(), &full, Some(line));
+    }
+    let cmd = layout.file_editor;
     // The command first: an empty or refused one says so whatever the file.
     file_editor::program(&cmd, &env::home())?;
     let full = project::inside(Path::new(&path), &file)?;
     file_editor::open(&cmd, &env::home(), &full, line)
+}
+
+/// The tree's "Open in …": a project file in the external editor `editor` (by name).
+#[tauri::command]
+fn open_with_editor(app: State<'_, App>, editor: String, path: String, file: String) -> Result<(), String> {
+    let editors = layout::load(&app.layout_path).external_editors;
+    let editor = external_editor::named(&editors, &editor)
+        .ok_or_else(|| tr!(format!("nie ma edytora {editor}"), format!("no editor {editor}")))?;
+    let full = project::inside(Path::new(&path), &file)?;
+    external_editor::open(editor, &env::home(), &full, None)
+}
+
+/// Options: the external editors, checked as a whole before they are saved.
+#[tauri::command]
+fn check_external_editors(editors: Vec<external_editor::ExternalEditor>) -> Result<(), String> {
+    external_editor::check(&editors, &env::home())
 }
 
 /// Options: is this editor command safe and present? (checked before saving,
@@ -1204,6 +1228,8 @@ pub fn run() {
             read_text,
             write_text,
             open_external,
+            open_with_editor,
+            check_external_editors,
             chat_dir,
             usage,
             list_agents,

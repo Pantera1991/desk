@@ -725,37 +725,45 @@ fn allow_navigation(u: &Url) -> bool {
 
 #[derive(Debug, PartialEq)]
 enum External {
-    /// A URL or a document for the system opener.
-    Open(String),
+    /// A web page, for the browser.
+    Web(String),
+    /// A document for its default app.
+    Document(PathBuf),
     /// Anything a default app might run (a `.command` script): an editor.
     Editor(PathBuf),
 }
 
 fn external(link: &str) -> Result<External, String> {
     Ok(match parse(link)? {
-        Target::Web(u) => External::Open(u.to_string()),
-        // Documents only: the path is absolute and URLs start with http, so
-        // neither can be taken for an option.
-        Target::File(p) if mime(&p).is_some() || document_type(&p) => {
-            External::Open(p.display().to_string())
-        }
+        Target::Web(u) => External::Web(u.to_string()),
+        // Documents only: the path is absolute, so it cannot be taken for
+        // an option of the system opener.
+        Target::File(p) if mime(&p).is_some() || document_type(&p) => External::Document(p),
         Target::File(p) => External::Editor(p),
     })
 }
 
 /// Open a web page in Brave or Chrome (`browser`: see browser.rs) or the
-/// system browser, a local file in its default app, or (for anything a
-/// default app might run, like a `.command` script) in an editor.
-pub fn open_external(link: &str, browser: &str) -> Result<(), String> {
-    let arg = match external(link)? {
-        External::Open(arg) => arg,
+/// system browser; a local file in the program Options give its extension
+/// (`editors`, see external_editor.rs), else a document in its default app
+/// and anything a default app might run (a `.command` script) in an editor.
+pub fn open_external(link: &str, browser: &str, editors: &[crate::external_editor::ExternalEditor]) -> Result<(), String> {
+    let target = external(link)?;
+    if let External::Document(p) | External::Editor(p) = &target
+        && let Some(editor) = crate::external_editor::for_file(editors, p)
+    {
+        return crate::external_editor::open(editor, &crate::env::home(), p, None);
+    }
+    let arg = match target {
+        External::Web(url) => {
+            if let Some(b) = crate::browser::find(browser) {
+                return crate::browser::open(&b, &url);
+            }
+            url
+        }
+        External::Document(p) => p.display().to_string(),
         External::Editor(p) => return crate::project::open_path_in_editor(&p),
     };
-    if arg.starts_with("http")
-        && let Some(b) = crate::browser::find(browser)
-    {
-        return crate::browser::open(&b, &arg);
-    }
     let mut cmd = if cfg!(target_os = "macos") {
         std::process::Command::new("open")
     } else if cfg!(windows) {
@@ -918,6 +926,42 @@ mod tests {
         assert_eq!(split_row("a\tb", '\t'), ["a", "b"]);
     }
 
+    /// The Markdown file macOS would give Xcode goes to the program Options
+    /// set for .md, and a script to its own, never to its default app.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_goes_to_the_program_set_for_its_extension() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path().canonicalize().unwrap();
+        let out = d.join("got");
+        let fake = d.join("fake-editor");
+        std::fs::write(&fake, format!("#!/bin/sh\necho \"$@\" >> '{}'\n", out.display())).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let editors = [crate::external_editor::ExternalEditor {
+            name: "Fake".into(),
+            command: fake.display().to_string(),
+            extensions: vec!["md".into(), "sh".into()],
+        }];
+        let notes = d.join("notes.md");
+        let script = d.join("run.sh");
+        std::fs::write(&notes, "# x").unwrap();
+        std::fs::write(&script, "echo hi").unwrap();
+        open_external(notes.to_str().unwrap(), "system", &editors).unwrap();
+        open_external(script.to_str().unwrap(), "system", &editors).unwrap();
+        let want = format!("{}\n{}\n", notes.display(), script.display());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::fs::read_to_string(&out).map(|s| s.len()).unwrap_or(0) < want.len() {
+            assert!(std::time::Instant::now() < deadline, "the program never got both files");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let mut got: Vec<String> = std::fs::read_to_string(&out).unwrap().lines().map(str::to_string).collect();
+        got.sort();
+        let mut want: Vec<String> = want.lines().map(str::to_string).collect();
+        want.sort();
+        assert_eq!(got, want);
+    }
+
     #[test]
     fn opens_only_document_types_externally() {
         let tmp = tempfile::tempdir().unwrap();
@@ -933,9 +977,10 @@ mod tests {
         std::fs::write(&notes, "# x").unwrap();
         assert!(matches!(
             external(notes.to_str().unwrap()),
-            Ok(External::Open(_))
+            Ok(External::Document(_))
         ));
-        assert!(open_external("javascript:alert(1)", "system").is_err());
+        assert!(matches!(external("https://example.com/"), Ok(External::Web(_))));
+        assert!(open_external("javascript:alert(1)", "system", &[]).is_err());
     }
 
     #[test]

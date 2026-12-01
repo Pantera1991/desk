@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 /// Programs that would run (shells, interpreters, launchers, privilege tools)
 /// or destroy the file they get, never open it: refused as the editor.
-const DENIED: &[&str] = &[
+pub(crate) const DENIED: &[&str] = &[
     "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "php", "python", "node", "nodejs", "deno",
     "bun", "ruby", "perl", "lua", "tclsh", "env", "exec", "xargs", "nohup", "nice", "timeout", "sudo", "doas",
     "pkexec", "su", "rm", "unlink", "shred", "truncate", "dd", "cmd", "powershell", "pwsh", "wscript", "cscript",

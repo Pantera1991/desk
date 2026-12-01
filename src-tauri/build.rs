@@ -22,6 +22,8 @@ const COMMANDS: &[&str] = &[
     "grep_files",
     "read_project_text",
     "open_file_at",
+    "open_with_editor",
+    "check_external_editors",
     "check_file_editor",
     "reveal_path",
     "copy_file",

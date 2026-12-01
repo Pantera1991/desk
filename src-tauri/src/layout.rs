@@ -62,6 +62,9 @@ pub struct Layout {
     /// Command of the editor that opens files from Find in Files and the
     /// tree; "" is the built-in editor (see file_editor.rs).
     pub file_editor: String,
+    /// Programs that open files outside desk, each with the extensions it
+    /// opens (Options, as in Notepad++; see external_editor.rs).
+    pub external_editors: Vec<crate::external_editor::ExternalEditor>,
     /// The files panel (tree, editor, page preview) lives in its own window
     /// instead of at the side (see files_window.rs).
     pub files_window: bool,
@@ -200,6 +203,7 @@ impl Default for Layout {
             font_size: 11.5,
             ui_scale: 1.0,
             file_editor: String::new(),
+            external_editors: Vec::new(),
             files_window: false,
             tree_left: false,
             tile_icon_scale: 1.0,
@@ -497,6 +501,23 @@ mod tests {
         let l = Layout { file_editor: "~/bin/subl".into(), ..Layout::default() };
         save(&p, &l).unwrap();
         assert_eq!(load(&p).file_editor, "~/bin/subl");
+    }
+
+    #[test]
+    fn external_editors_default_empty_and_round_trip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("layout.json");
+        std::fs::write(&p, r#"{"version":1}"#).unwrap();
+        assert!(load(&p).external_editors.is_empty());
+        let typora = crate::external_editor::ExternalEditor {
+            name: "Typora".into(),
+            command: "/Applications/Typora.app".into(),
+            extensions: vec!["md".into(), "markdown".into()],
+        };
+        let l = Layout { external_editors: vec![typora.clone()], ..Layout::default() };
+        save(&p, &l).unwrap();
+        assert!(std::fs::read_to_string(&p).unwrap().contains(r#""externalEditors""#));
+        assert_eq!(load(&p).external_editors, vec![typora]);
     }
 
     #[test]
