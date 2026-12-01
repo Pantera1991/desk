@@ -1,5 +1,24 @@
 # Zmiany
 
+## 0.2.13 (2026-12-01)
+
+- **Szukaj w terminalu.** ⌃⌘F na macOS (Ctrl+Alt+F na Linuksie i Windows) otwiera pasek
+  w prawym górnym rogu kafelka. Szuka w całej historii sesji, nie tylko na ekranie. ↵ idzie
+  do starszych trafień, ⇧↵ do nowszych, a licznik pokazuje, ile ich jest. Tekst pisany małymi
+  literami pomija wielkość liter, z wielką literą szuka dokładnie. Zaznaczony tekst od razu
+  trafia do pola. Esc albo pierwszy klawisz wpisany w terminal zamyka pasek i wraca do bieżącego
+  wyjścia. Pełny ekran okna, który macOS zwykle trzyma pod ⌃⌘F, zostaje w menu Window
+  i pod zielonym przyciskiem.
+- **Edytory zewnętrzne, jak w Notepad++.** Opcje → Terminal i linki → Edytory zewnętrzne.
+  Każdy wiersz to nazwa, program (`code`, pełna ścieżka albo na macOS aplikacja `.app`) i jego
+  rozszerzenia, np. `md, markdown`. Plik z takim rozszerzeniem otwiera się w tym programie,
+  a nie w aplikacji wybranej przez system, np. `.md` już nie w Xcode. Dotyczy to linków
+  otwieranych poza desk, ↗ w panelu, dwukliku w drzewie i Szukaj w plikach. Każdy program jest
+  też w menu pod prawym przyciskiem w drzewie plików (Otwórz w…). Powłok, interpreterów
+  i terminali desk nie przyjmie, bo uruchomiłyby plik, zamiast go otworzyć.
+- **Linux z tmux 3.2 (Ubuntu 22.04).** Pierwszy kafelek pokazywał błąd tmux
+  `invalid option: allow-passthrough` zamiast powłoki. Teraz startuje od razu w powłoce.
+
 ## 0.2.12 (2026-11-23)
 
 - W palecie projektów klawiszem Tab można teraz wybrać `antigravity`, żeby otworzyć kafelek z Gemini 4 Neon High. Przy pierwszym uruchomieniu desk instaluje brakujące CLI.
