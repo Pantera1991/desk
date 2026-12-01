@@ -338,6 +338,10 @@ impl Tmux {
         let mut args: Vec<&str> = vec!["set-option", "-w", "-t", t, "mode-keys", "vi", ";"];
         args.extend(["copy-mode", "-t", t, ";"]);
         if step == SearchStep::First {
+            // A new text starts from a fresh copy mode: tmux before 3.4 keeps
+            // the last search's marks when a new text finds nothing, so it
+            // would still report (and show) the old matches.
+            args.extend(["send-keys", "-t", t, "-X", "cancel", ";", "copy-mode", "-t", t, ";"]);
             // From the very end, so the first match is the newest one.
             args.extend(["send-keys", "-t", t, "-X", "history-bottom", ";"]);
             args.extend(["send-keys", "-t", t, "-X", "end-of-line", ";"]);
