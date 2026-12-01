@@ -9,6 +9,7 @@ import { api } from "./api";
 import { inProject } from "./address";
 import { FindPanel } from "./find-panel";
 import { editorChoice } from "./find-view";
+import { editorFor } from "./external-editors";
 import { TO_FILES, TO_MAIN, type FilesCommand, type FilesReport, type FilesSettings } from "./files-link";
 import { t } from "./i18n";
 import type { Panel } from "./side";
@@ -167,9 +168,10 @@ export class FilesWindowPanel implements Panel {
     return Promise.resolve();
   }
 
-  /** A Find in Files hit: in the files window's editor, or in the program from Options. */
+  /** A Find in Files hit: in the files window's editor, or in the program from Options (its extension's first). */
   private openAt(file: string, line: number, project: string): void {
-    if (editorChoice(this.ctx.settings().fileEditor) === "program") {
+    const s = this.ctx.settings();
+    if (editorFor(file, s.externalEditors) || editorChoice(s.fileEditor) === "program") {
       void api.openFileAt(project, file, line).catch((err) => toast(String(err), { kind: "error" }));
       return;
     }

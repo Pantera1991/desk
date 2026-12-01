@@ -19,6 +19,10 @@ export interface TreeEvents {
   copy?(rel: string): void;
   /** ⌘V or the menu: the clipboard's files into the folder `dir` ("" = the project). */
   paste?(dir: string): void;
+  /** The external editors from Options, by name: "Open in …" on a file. */
+  editors?(): string[];
+  /** "Open in …": the file in the external editor called `editor`. */
+  openWith?(rel: string, editor: string): void;
 }
 
 export class FileTree {
@@ -202,9 +206,11 @@ export class FileTree {
     const mod = PLATFORM === "mac" ? "⌘" : "Ctrl+";
     const item = (m: string, label: string, key: string) =>
       `<button data-m="${m}">${escapeHtml(label)}<span class="keys">${mod}${key}</span></button>`;
+    const editors = file && this.on.openWith ? (this.on.editors?.() ?? []) : [];
     const items = [
       file && this.on.copy ? item("copy", t("tree.copyFile"), "C") : "",
       this.on.paste ? item("paste", t("tree.paste"), "V") : "",
+      ...editors.map((name, i) => `<button data-m="with" data-i="${i}">${escapeHtml(t("tree.openWith", { name }))}</button>`),
     ].join("");
     if (!items) return;
     const menu = document.createElement("div");
@@ -220,10 +226,12 @@ export class FileTree {
       if (back && row?.isConnected) row.focus();
     };
     menu.addEventListener("click", (e) => {
-      const m = (e.target as HTMLElement).closest<HTMLElement>("[data-m]")?.dataset.m;
+      const button = (e.target as HTMLElement).closest<HTMLElement>("[data-m]");
+      const m = button?.dataset.m;
       if (!m) return;
       done(true);
       if (m === "copy") this.on.copy?.(rel);
+      else if (m === "with") this.on.openWith?.(rel, editors[Number(button.dataset.i)]);
       else this.on.paste?.(pasteFolder(rel, !file));
     });
     menu.addEventListener("keydown", (e) => {

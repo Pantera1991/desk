@@ -1764,6 +1764,20 @@ html.dragging-card .tile .term {
   flex: none;
 }
 
+/* Options → external editors: name, program (with its …), extensions. */
+.settings .ext-editor input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.settings .ext-editor input[data-k="ed-command"] {
+  flex-grow: 1.8;
+}
+
+.settings .ext-editor button {
+  flex: none;
+}
+
 .settings .docker-hosts .vpn-error,
 .settings .upload-hosts .vpn-error {
   color: var(--danger);

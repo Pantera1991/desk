@@ -36,6 +36,16 @@ export interface GrepOptions {
   regex: boolean;
 }
 
+/** A program that opens files outside desk (external_editor.rs). */
+export interface ExternalEditor {
+  /** What Options and the tree's menu call it ("Typora"). */
+  name: string;
+  /** A program in PATH, a path to one, or on macOS an app ("/Applications/Typora.app"). */
+  command: string;
+  /** Extensions it opens, lowercase and without the dot ("md"). */
+  extensions: string[];
+}
+
 export interface Layout {
   version: number;
   lanes: string[][];
@@ -99,6 +109,8 @@ export interface Layout {
   language: string;
   /** Program that opens a Find in Files result at its line; "" is the built-in editor. */
   fileEditor: string;
+  /** Programs that open files outside desk, each with its extensions (external-editors.ts). */
+  externalEditors: ExternalEditor[];
   /** The files panel lives in a window of its own instead of at the side (files-window-panel.ts). */
   filesWindow: boolean;
   /** The file tree on the left of the files panel instead of the right. */
@@ -640,6 +652,10 @@ export const api = {
   openFileAt: (path: string, file: string, line: number) => invoke<void>("open_file_at", { path, file, line }),
   /** Check that a file-editor command can be run. Rejects with a message. */
   checkFileEditor: (cmd: string) => invoke<void>("check_file_editor", { cmd }),
+  /** Open `file` (relative to the project) in the external editor called `editor`. Rejects with a message. */
+  openWithEditor: (editor: string, path: string, file: string) => invoke<void>("open_with_editor", { editor, path, file }),
+  /** Check Options' external editors before saving them. Rejects with the first problem. */
+  checkExternalEditors: (editors: ExternalEditor[]) => invoke<void>("check_external_editors", { editors }),
   /** Of the given folders, those holding a compose file (where a deploy may run). */
   composeDirs: (paths: string[]) => invoke<string[]>("compose_dirs", { paths }),
   /** Server of the saved prompt-rewriting VPN config, null when none (the key never leaves Rust). */

@@ -31,6 +31,7 @@ async function start(root: HTMLElement): Promise<void> {
     browser: l.browser ?? "auto",
     linkClick: l.linkClick ?? "desk",
     fileEditor: l.fileEditor ?? "",
+    externalEditors: l.externalEditors ?? [],
     language: l.language ?? "",
     theme: l.theme ?? "desk",
     uiScale: uiScale(l.uiScale),
@@ -71,6 +72,7 @@ async function start(root: HTMLElement): Promise<void> {
       browser: () => settings.browser,
       linkClick: () => settings.linkClick,
       fileEditor: () => settings.fileEditor,
+      externalEditors: () => settings.externalEditors,
     },
     { detached: true, changed: report },
   );

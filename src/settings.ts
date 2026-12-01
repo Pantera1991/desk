@@ -1,6 +1,7 @@
 // ⌘O options: lane count, notifications, which projects start with the app,
 // hand-added folders.
 import { getVersion } from "@tauri-apps/api/app";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { DEFAULT_THEME, THEMES } from "./themes";
 import { TILE_ICON_SCALES, UI_SCALES, tileIconScale, uiScale } from "./ui-scale";
 import {
@@ -10,6 +11,7 @@ import {
   type ClaudeAccount,
   type CoffeeStatus,
   type DockerHost,
+  type ExternalEditor,
   type FanInfo,
   type FanStep,
   type Layout,
@@ -33,6 +35,7 @@ import { rows, shortPath } from "./projects";
 import { search, type SearchItem } from "./settings-search";
 import { escapeHtml } from "./tile";
 import { editorChoice } from "./find-view";
+import { fromRow, programName, toRow, type EditorRow } from "./external-editors";
 import { acceleratorFor, DEFAULT_HOTKEY, hotkeyLabel } from "./hotkey";
 import { LANGUAGES, language, t, type Language, type MessageKey } from "./i18n";
 import { bindingLabel, BINDINGS, clashWith, defaultsOf, FIXED, groupLabel, GROUPS, keyText } from "./keys";
@@ -89,6 +92,8 @@ export interface SettingsContext {
   setLinkClick: (mode: LinkClick) => void;
   /** The program that opens files at a line ("" = the built-in editor); checked before it gets here. */
   setFileEditor: (cmd: string) => void;
+  /** External editors and their extensions (external-editors.ts); checked before they get here, saved at once. */
+  setExternalEditors: (editors: ExternalEditor[]) => Promise<void>;
   /** The usage popover's layout (Options, AI stats). */
   setUsageLayout: (v: UsageLayout) => void;
   /** The size of the window's own text and bars (ui-scale.ts). */
@@ -180,6 +185,84 @@ function waitLabel(seconds: number): string {
 }
 
 export class Settings {
+  /** External editor rows typed but not saved: they outlive a re-render; null once saved or untouched. */
+  private editorsDraft: EditorRow[] | null = null;
+
+  private editorRows(): EditorRow[] {
+    return (this.editorsDraft ?? (this.ctx.layout().externalEditors ?? []).map(toRow)).map((r) => ({ ...r }));
+  }
+
+  private editorRowHtml(r: EditorRow): string {
+    const field = (k: string, value: string, placeholder: string) =>
+      `<input type="text" data-k="${k}" value="${escapeHtml(value)}" placeholder="${escapeHtml(placeholder)}" spellcheck="false" autocomplete="off" />`;
+    const command = PLATFORM === "mac" ? "settings.editorCommandMac" : PLATFORM === "windows" ? "settings.editorCommandWindows" : "settings.editorCommand";
+    return `<div class="line ext-editor">${field("ed-name", r.name, t("settings.editorName"))}${field("ed-command", r.command, t(command))}<button data-k="ed-pick" title="${t(
+      "settings.editorPick",
+    )}">…</button>${field("ed-ext", r.extensions, t("settings.editorExtensions"))}<button data-k="ed-rm" title="${t("settings.editorRemove")}">✕</button></div>`;
+  }
+
+  /** External editors: rows live in the DOM; Zapisz saves only what Rust's check accepts. */
+  private bindEditors(box: HTMLElement): void {
+    const rows = box.querySelector<HTMLElement>('[data-k="ed-rows"]');
+    const error = box.querySelector<HTMLElement>('[data-k="ed-error"]');
+    if (!rows || !error) return;
+    const read = (row: Element): EditorRow => {
+      const value = (k: string) => row.querySelector<HTMLInputElement>(`[data-k="${k}"]`)!.value;
+      return { name: value("ed-name"), command: value("ed-command"), extensions: value("ed-ext") };
+    };
+    const all = () => [...rows.querySelectorAll(".ext-editor")].map(read);
+    const keep = () => {
+      this.editorsDraft = all();
+    };
+    rows.addEventListener("input", keep);
+    rows.addEventListener("click", (e) => {
+      const target = e.target as HTMLElement;
+      const row = target.closest(".ext-editor");
+      if (!row) return;
+      if (target.closest('[data-k="ed-rm"]')) {
+        row.remove();
+        keep();
+      } else if (target.closest('[data-k="ed-pick"]')) void this.pickProgram(row, keep);
+    });
+    box.querySelector('[data-k="ed-add"]')?.addEventListener("click", () => {
+      rows.insertAdjacentHTML("beforeend", this.editorRowHtml({ name: "", command: "", extensions: "" }));
+      keep();
+      rows.querySelector<HTMLInputElement>(".ext-editor:last-child [data-k=ed-name]")?.focus();
+    });
+    box.querySelector('[data-k="ed-save"]')?.addEventListener("click", () => {
+      const editors = all().map(fromRow);
+      error.textContent = "";
+      void api
+        .checkExternalEditors(editors)
+        .then(() => this.ctx.setExternalEditors(editors))
+        .then(() => {
+          this.editorsDraft = null;
+          // As saved: extensions in lowercase, without dots.
+          rows.innerHTML = editors.map((ed) => this.editorRowHtml(toRow(ed))).join("");
+          toast(t("settings.editorsSaved"), { kind: "ok" });
+        })
+        .catch((err) => {
+          error.textContent = String(err);
+        });
+    });
+  }
+
+  /** "…": a program from disk into the row (an app on macOS), named after it when the row has no name yet. */
+  private async pickProgram(row: Element, keep: () => void): Promise<void> {
+    const kinds = PLATFORM === "mac" ? ["app"] : PLATFORM === "windows" ? ["exe", "cmd", "bat"] : null;
+    const picked = await openDialog({
+      multiple: false,
+      directory: false,
+      defaultPath: PLATFORM === "mac" ? "/Applications" : undefined,
+      filters: kinds ? [{ name: t("settings.editorApps"), extensions: kinds }] : undefined,
+    }).catch(() => null);
+    if (typeof picked !== "string") return;
+    row.querySelector<HTMLInputElement>('[data-k="ed-command"]')!.value = picked;
+    const name = row.querySelector<HTMLInputElement>('[data-k="ed-name"]')!;
+    if (!name.value.trim()) name.value = programName(picked);
+    keep();
+  }
+
   /** Docker rows typed but not saved: they outlive a re-render (another tab); null once saved or untouched. */
   private dockerDraft: DockerHost[] | null = null;
 
@@ -970,6 +1053,17 @@ export class Settings {
       }<span class="dim">${t("settings.fileEditorHint")}</span><div class="field-err" data-k="file-editor-err" hidden></div></div>`,
         ) +
           section(
+            t("settings.editors"),
+            `<p class="dim small" data-row>${t("settings.editorsAbout")}</p>
+      <div class="docker-hosts ext-editors">
+        <div data-k="ed-rows">${this.editorRows()
+          .map((r) => this.editorRowHtml(r))
+          .join("")}</div>
+        <div class="line"><button data-k="ed-add">${t("settings.editorAdd")}</button><button data-k="ed-save">${t("settings.editorsSave")}</button><span class="vpn-error" data-k="ed-error"></span></div>
+      </div>`,
+            "row",
+          ) +
+          section(
             t("settings.terminalSection"),
             `<label class="line" data-row><input type="checkbox" data-k="tmux-menu" ${layout.tmuxMenu ? "checked" : ""}/> ${t("settings.tmuxMenu")} <span class="dim">${t("settings.tmuxMenuHint")}</span></label>`,
           ),
@@ -1372,6 +1466,7 @@ export class Settings {
     }
     this.bindVpn(box);
     this.bindDocker(box);
+    this.bindEditors(box);
     if (box.querySelector('[data-k="upload-rows"]')) this.bindUpload(box);
     box.querySelectorAll<HTMLInputElement>("[data-auto]").forEach((cb) =>
       cb.addEventListener("change", () => this.ctx.toggleAutostart(cb.dataset.auto!)),

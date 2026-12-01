@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-check-external-editors"
+description = "Enables the check_external_editors command without any pre-configured scope."
+commands.allow = ["check_external_editors"]
+
+[[permission]]
+identifier = "deny-check-external-editors"
+description = "Denies the check_external_editors command without any pre-configured scope."
+commands.deny = ["check_external_editors"]

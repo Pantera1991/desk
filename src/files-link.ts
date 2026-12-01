@@ -1,6 +1,7 @@
 // The files window and the main window talk through two events. Both pages
 // import this file, so the two sides cannot drift apart.
 
+import type { ExternalEditor } from "./api";
 import type { Action } from "./keys";
 
 /** What the files window needs from Options (the main window owns them). */
@@ -8,6 +9,8 @@ export interface FilesSettings {
   browser: string;
   linkClick: string;
   fileEditor: string;
+  /** Programs that open files outside desk, with their extensions (Layout.externalEditors). */
+  externalEditors: ExternalEditor[];
   language: string;
   theme: string;
   uiScale: number;

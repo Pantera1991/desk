@@ -63,6 +63,7 @@ const settings: FilesSettings = {
   browser: "auto",
   linkClick: "desk",
   fileEditor: "",
+  externalEditors: [],
   language: "en",
   theme: "desk",
   uiScale: 1,
@@ -237,6 +238,24 @@ describe("FilesWindowPanel", () => {
     expect(m.openFileAt).toHaveBeenCalledWith("/p", "a.php", 3);
     expect(m.filesWindowOpen).not.toHaveBeenCalled();
     expect(sent()).toEqual([]);
+  });
+
+  it("a hit whose extension has an external editor goes to it, also with the built-in editor", async () => {
+    const typora = { name: "Typora", command: "/Applications/Typora.app", extensions: ["md"] };
+    const p = new FilesWindowPanel(ctx({ settings: () => ({ ...settings, externalEditors: [typora] }) }));
+    await flush();
+    say({ op: "ready" });
+    await flush();
+    m.emitTo.mockClear();
+    p.showFind();
+    m.find!.ctx.open("docs/plan.MD", 4, "/p");
+    await flush();
+    expect(m.openFileAt).toHaveBeenCalledWith("/p", "docs/plan.MD", 4);
+    expect(sent()).toEqual([]);
+    // Other files still open in the files window's editor.
+    m.find!.ctx.open("a.php", 3, "/p");
+    await flush();
+    expect(sent()).toEqual([{ op: "openAt", file: "a.php", line: 3, project: "/p" }]);
   });
 
   it("insert and terminal reports reach the main window", async () => {
