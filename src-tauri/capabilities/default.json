@@ -23,6 +23,8 @@
     "allow-pty-write",
     "allow-pty-resize",
     "allow-pty-close",
+    "allow-term-search",
+    "allow-term-search-end",
     "allow-save-layout",
     "allow-tile-info",
     "allow-git-branches",

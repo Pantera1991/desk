@@ -13,6 +13,8 @@ const COMMANDS: &[&str] = &[
     "pty_write",
     "pty_resize",
     "pty_close",
+    "term_search",
+    "term_search_end",
     "save_layout",
     "tile_info",
     "git_branches",

@@ -57,12 +57,41 @@ pub struct SessionInfo {
     pub instance: u32,
 }
 
+/// Where the terminal search (⌃⌘F, term-search.ts) goes from where it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SearchStep {
+    /// A new text: from the end of the history, upwards (the newest match).
+    First,
+    /// The next match above: older output.
+    Older,
+    /// The next match below: newer output.
+    Newer,
+}
+
+/// What a terminal search found, as tmux's copy mode tells it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchFound {
+    /// The pane shows a match: tmux scrolled to it and marks it.
+    pub found: bool,
+    /// Matches in the whole history; None when not found or before tmux 3.5.
+    pub count: Option<u32>,
+    /// tmux stopped counting (a long history): at least `count`.
+    pub partial: bool,
+}
+
+/// What `search` reads back from the pane after searching.
+const SEARCH_FORMAT: &str = "#{search_present}\t#{search_count}\t#{search_count_partial}";
+
 #[derive(Clone)]
 pub struct Tmux {
     conf: PathBuf,
     socket: String,
     /// `tmux` from PATH, or desk's own copy (see `find`).
     bin: PathBuf,
+    /// Copy mode commands take flags (tmux 3.6+), see `copy_mode_takes_flags`.
+    copy_mode_flags: std::sync::OnceLock<bool>,
 }
 
 /// The tmux to run: the one in PATH, else the one shipped inside desk (macOS
@@ -112,6 +141,7 @@ impl Tmux {
             conf,
             socket: SOCKET.to_string(),
             bin,
+            copy_mode_flags: std::sync::OnceLock::new(),
         })
     }
 
@@ -292,6 +322,86 @@ impl Tmux {
         self.run(&["kill-session", "-t", &format!("={slug}")])
             .map(|_| ())
     }
+
+    /// Search the session's history for `text` in tmux's copy mode: the pane
+    /// scrolls to the match and marks it and every other one on screen. Text
+    /// in lowercase ignores case, a capital letter makes it exact (tmux's
+    /// rule). The pane stays in copy mode until `end_search`.
+    pub fn search(&self, slug: &str, text: &str, step: SearchStep) -> Result<SearchFound, String> {
+        let target = format!("={slug}:");
+        let t = target.as_str();
+        let text = tmux_arg(text);
+        // One tmux call, its commands split by ";" arguments. Copy mode with
+        // vi keys while searching: emacs ones leave the cursor after a match
+        // found downwards, so a step up from there (or down after a step up)
+        // would find the same match again.
+        let mut args: Vec<&str> = vec!["set-option", "-w", "-t", t, "mode-keys", "vi", ";"];
+        args.extend(["copy-mode", "-t", t, ";"]);
+        if step == SearchStep::First {
+            // From the very end, so the first match is the newest one.
+            args.extend(["send-keys", "-t", t, "-X", "history-bottom", ";"]);
+            args.extend(["send-keys", "-t", t, "-X", "end-of-line", ";"]);
+        }
+        let command = if step == SearchStep::Newer { "search-forward-text" } else { "search-backward-text" };
+        args.extend(["send-keys", "-t", t, "-X", command]);
+        if self.copy_mode_takes_flags() {
+            args.push("--"); // "-x" is a text to find, not a flag
+        }
+        args.extend([text.as_str(), ";", "display-message", "-p", "-t", t, SEARCH_FORMAT]);
+        self.run(&args).map(|out| parse_search(&out))
+    }
+
+    /// The search is over: the pane leaves copy mode and shows its live
+    /// output, and copy mode gets the keys it had before `search`.
+    pub fn end_search(&self, slug: &str) {
+        let target = format!("={slug}:");
+        let _ = self.run(&["set-option", "-wu", "-t", &target, "mode-keys"]);
+        // Fails only when the pane is not in copy mode (it left it already).
+        let _ = self.run(&["send-keys", "-t", &target, "-X", "cancel"]);
+    }
+
+    /// See `copy_mode_takes_flags`; asked once.
+    fn copy_mode_takes_flags(&self) -> bool {
+        *self.copy_mode_flags.get_or_init(|| {
+            Command::new(&self.bin)
+                .arg("-V")
+                .output()
+                .map(|o| copy_mode_takes_flags(&String::from_utf8_lossy(&o.stdout)))
+                .unwrap_or(true)
+        })
+    }
+}
+
+/// Whether this tmux (its `-V`: "tmux 3.6b", "tmux next-3.7") reads flags
+/// in copy mode commands, which came in 3.6: there a text starting with "-"
+/// needs "--" before it, while older ones would search for "--" itself.
+/// A version it cannot read is taken as a new one.
+fn copy_mode_takes_flags(version: &str) -> bool {
+    let number = version.trim_start_matches(|c: char| !c.is_ascii_digit());
+    let mut parts = number.split(|c: char| !c.is_ascii_digit()).map(|p| p.parse::<u32>().ok());
+    match (parts.next().flatten(), parts.next().flatten()) {
+        (Some(major), Some(minor)) => (major, minor) >= (3, 6),
+        _ => true,
+    }
+}
+
+/// `text` as one argument of a tmux command: one ending in ";" would end
+/// the command there (tmux's separator) unless the ";" is written "\;".
+fn tmux_arg(text: &str) -> String {
+    match text.strip_suffix(';') {
+        Some(rest) => format!("{rest}\\;"),
+        None => text.to_string(),
+    }
+}
+
+/// `SEARCH_FORMAT` as tmux printed it. tmux keeps the last count when a
+/// search finds nothing, so the count counts only with a match.
+fn parse_search(out: &str) -> SearchFound {
+    let mut f = out.trim_end_matches(['\r', '\n']).split('\t');
+    let found = f.next() == Some("1");
+    let count = f.next().and_then(|c| c.parse().ok()).filter(|_| found);
+    let partial = found && f.next() == Some("1");
+    SearchFound { found, count, partial }
 }
 
 pub fn parse_sessions(out: &str) -> Vec<SessionInfo> {
@@ -595,6 +705,119 @@ bind-key -T root M-MouseDown3Status        display-menu -O -T y
         assert!(!right_click(&t).contains("display-menu -T"), "{}", right_click(&t));
         t.reload_config(false);
         assert!(!right_click(&t).contains("display-menu"), "{}", right_click(&t));
+        let _ = t.run(&["kill-server"]);
+    }
+
+    #[test]
+    fn copy_mode_flags_came_in_tmux_3_6() {
+        for (version, flags) in [
+            ("tmux 3.6b\n", true),
+            ("tmux 3.6", true),
+            ("tmux 3.10", true),
+            ("tmux next-3.7", true),
+            ("tmux 4.0", true),
+            ("tmux 3.5a", false),
+            ("tmux 3.2a", false),
+            ("tmux 2.9", false),
+            ("tmux master", true),
+            ("", true),
+        ] {
+            assert_eq!(copy_mode_takes_flags(version), flags, "{version:?}");
+        }
+    }
+
+    #[test]
+    fn a_trailing_semicolon_stays_in_the_text() {
+        assert_eq!(tmux_arg("foo"), "foo");
+        assert_eq!(tmux_arg("a;b"), "a;b");
+        assert_eq!(tmux_arg("a;"), "a\\;");
+        assert_eq!(tmux_arg(";"), "\\;");
+        assert_eq!(tmux_arg("a\\;"), "a\\\\;");
+    }
+
+    #[test]
+    fn parses_search_state() {
+        let found = |found, count, partial| SearchFound { found, count, partial };
+        assert_eq!(parse_search("1\t17\t0\n"), found(true, Some(17), false));
+        assert_eq!(parse_search("1\t1000\t1\n"), found(true, Some(1000), true));
+        // tmux before 3.5: no count.
+        assert_eq!(parse_search("1\t\t\n"), found(true, None, false));
+        // Nothing found: the count left from the last search does not count.
+        assert_eq!(parse_search("0\t17\t0\n"), found(false, None, false));
+        assert_eq!(parse_search(""), found(false, None, false));
+    }
+
+    /// Real tmux on a throwaway socket: search a session's history the way
+    /// the terminal search does, with texts tmux's command line could misread.
+    #[test]
+    fn searches_a_sessions_history_in_copy_mode() {
+        if Command::new("tmux").arg("-V").output().is_err() {
+            eprintln!("tmux not installed; skipped");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let t = Tmux {
+            socket: format!("desk-search-{}", std::process::id()),
+            ..Tmux::new(tmp.path(), "tmux".into()).unwrap()
+        };
+        let dir = tmp.path().canonicalize().unwrap();
+        let slug = session_slug(&dir, "shell", 0);
+        // Far more lines than the 50 on screen, then a few odd ones.
+        let script = "i=1; while [ $i -le 300 ]; do echo \"row $i Alpha\"; i=$((i+1)); done; \
+                      echo '-dash a;b {x}'; echo END; sleep 60";
+        t.new_session(&slug, &dir, script, &[], "shell", 0).unwrap();
+        let target = format!("={slug}:");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !t.run(&["capture-pane", "-p", "-t", &target]).unwrap_or_default().contains("END") {
+            assert!(std::time::Instant::now() < deadline, "the session printed nothing");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        // The line the copy mode cursor is on, counted from the top of the history.
+        let line = || {
+            let out = t
+                .run(&["display-message", "-p", "-t", &target, "#{history_size} #{scroll_position} #{copy_cursor_y}"])
+                .unwrap();
+            let n: Vec<i64> = out.split_whitespace().map(|x| x.parse().unwrap()).collect();
+            n[0] - n[1] + n[2]
+        };
+
+        let first = t.search(&slug, "alpha", SearchStep::First).unwrap();
+        assert!(first.found, "{first:?}");
+        if let Some(count) = first.count {
+            assert_eq!(count, 300, "lowercase ignores case");
+        }
+        let newest = line();
+        t.search(&slug, "alpha", SearchStep::Older).unwrap();
+        assert_eq!(line(), newest - 1, "one row up");
+        t.search(&slug, "alpha", SearchStep::Older).unwrap();
+        assert_eq!(line(), newest - 2, "and one more");
+        t.search(&slug, "alpha", SearchStep::Newer).unwrap();
+        assert_eq!(line(), newest - 1, "turning round moves at once");
+        t.search(&slug, "alpha", SearchStep::Newer).unwrap();
+        assert_eq!(line(), newest);
+        t.search(&slug, "alpha", SearchStep::Older).unwrap();
+        assert_eq!(line(), newest - 1, "both ways");
+        let oldest = t.search(&slug, "row 1 Alpha", SearchStep::First).unwrap();
+        assert!(oldest.found && line() < newest - 250, "{oldest:?}");
+
+        assert!(!t.search(&slug, "ALPHA", SearchStep::First).unwrap().found, "a capital makes it exact");
+        for text in ["-dash", "a;", "a;b", ";", "{x}", "{", "}"] {
+            let r = t.search(&slug, text, SearchStep::First).unwrap();
+            assert!(r.found, "{text:?}: {r:?}");
+            let shown = t.run(&["display-message", "-p", "-t", &target, "#{search_match}"]).unwrap();
+            assert_eq!(shown.trim_end(), text, "searched for the text as typed");
+        }
+        assert_eq!(t.search(&slug, "nowhere", SearchStep::First).unwrap(), SearchFound::default());
+
+        let in_mode = || t.run(&["display-message", "-p", "-t", &target, "#{pane_in_mode}"]).unwrap();
+        let window_keys = || t.run(&["show-options", "-w", "-t", &target, "mode-keys"]).unwrap();
+        assert_eq!(in_mode().trim(), "1");
+        assert!(window_keys().contains("vi"), "{}", window_keys());
+        t.end_search(&slug);
+        assert_eq!(in_mode().trim(), "0", "back to the live pane");
+        assert_eq!(window_keys().trim(), "", "the window takes the global keys again");
+        t.end_search(&slug); // not in copy mode any more: nothing to do
+        assert!(t.search("no-such-session", "x", SearchStep::First).is_err());
         let _ = t.run(&["kill-server"]);
     }
 }
