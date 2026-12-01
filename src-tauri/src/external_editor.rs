@@ -187,7 +187,6 @@ pub fn open(editor: &ExternalEditor, home: &Path, file: &Path, line: Option<u32>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::OsStr;
 
     fn editor(name: &str, command: &str, extensions: &[&str]) -> ExternalEditor {
         ExternalEditor {
@@ -252,6 +251,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn mac_apps_open_through_the_system_but_not_terminals() {
+        use std::ffi::OsStr;
         let home = tempfile::tempdir().unwrap();
         let app = home.path().join("Typora.app");
         std::fs::create_dir(&app).unwrap();
