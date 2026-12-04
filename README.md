@@ -5,7 +5,7 @@
 **Jedno okno. Wszystkie sesje agentów. Każdy projekt na swoim miejscu.**
 
 Natywna aplikacja z siatką żywych terminali: po jednej sesji Claude Code
-(albo Codex, opencode, Antigravity, Gemini, aider, shell) na projekt.
+(albo Codex, opencode, Antigravity, Gemini, aider, Qwen Code, Pi, shell) na projekt.
 
 ![macOS](https://img.shields.io/badge/macOS-000000?style=flat-square&logo=apple&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-000000?style=flat-square&logo=linux&logoColor=white)
@@ -121,7 +121,7 @@ Zmieniają okno i terminale od razu.
 | **Projekty** | Sam znajduje repo git i projekty z `~/.claude/projects`. Worktree są pod repo głównym, a ręcznie dodasz dowolny folder. |
 | **Nowy projekt** | ⌘N tworzy folder (opcjonalnie `git init`) i od razu otwiera w nim sesję. |
 | **Autostart** | W Opcjach wybierasz projekty, które startują z desk. Domyślnie żaden. |
-| **Agenci** | Claude Code, Codex, opencode, Antigravity (Gemini 4 Neon High), Gemini, aider, shell, a w Opcjach także własne komendy. Tab w palecie przełącza agenta. |
+| **Agenci** | Claude Code, Codex, opencode, Antigravity (Gemini 4 Neon High), Gemini, aider, Cursor, Qwen Code, Pi, shell, a w Opcjach także własne komendy. Tab w palecie przełącza agenta. |
 | **Druga sesja** | Kilka sesji w jednym projekcie (⌘D), w jednej ramce projektu: pod sobą, obok siebie albo w zakładkach (ikony w nagłówku ramki). ⌘T dokłada do niej zwykły terminal. |
 | **Rozmowa** | ⌘R: czat o czymkolwiek, bez projektu, każdy we własnej ramce i czystym folderze. Zachowanie ustawiasz w `rozmowa/CLAUDE.md` w danych desk. |
 | **Ostatnie rozmowy** | ⌘S: rozmowy Claude z projektu aktywnego kafelka, od najnowszej, z tytułem i branchem. Wybrana wraca w nowym kafelku (`claude --resume`), a otwarta tylko dostaje fokus. |
@@ -201,7 +201,7 @@ xattr -dr com.apple.quarantine /Applications/desk.app
   z repozytorium systemu. Twój własny `tmux` (3.2+) w PATH ma pierwszeństwo. Bez żadnego sesje kończą
   się razem z desk (jak na Windows), a okno o tym mówi.
 - **Agentów nie instalujesz ręcznie.** Pierwszy kafelek z brakującym agentem uruchamia jego oficjalny
-  instalator (Claude Code, Cursor, Antigravity, opencode i aider przez `curl`, Codex i Gemini przez `npm`, więc
+  instalator (Claude Code, Cursor, Antigravity, opencode, aider i Pi przez `curl`, Codex, Gemini i Qwen Code przez `npm`, więc
   potrzebny jest Node.js), a potem samego agenta. W palecie taki agent ma znak ↓. desk bierze PATH
   z Twojej powłoki logowania, a do tego `~/.local/bin` i `~/.opencode/bin`.
 
