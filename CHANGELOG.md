@@ -1,5 +1,12 @@
 # Zmiany
 
+## 0.2.14 (2026-12-04)
+
+- **Qwen Code i Pi jako agenci.** W palecie projektów Tab wybiera teraz także `qwen` (Qwen Code)
+  i `pi` (Pi), tak jak opencode czy Codex. Gdy agenta nie ma, pierwszy kafelek go instaluje:
+  Qwen Code przez `npm install -g @qwen-code/qwen-code` (potrzebny Node.js), Pi oficjalnym
+  instalatorem z pi.dev.
+
 ## 0.2.13 (2026-12-01)
 
 - **Szukaj w terminalu.** ⌃⌘F na macOS (Ctrl+Alt+F na Linuksie i Windows) otwiera pasek
