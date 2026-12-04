@@ -1,5 +1,5 @@
 //! Coding agents a tile can run: Claude Code (with desk's state hooks), other
-//! CLIs such as Codex or opencode, a plain shell, or a command added by hand.
+//! CLIs such as Codex, opencode, Qwen Code or Pi, a plain shell, or a command added by hand.
 
 use crate::tmux::shell_quote;
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,8 @@ pub const BUILTIN: &[(&str, &str)] = &[
     ("gemini", "gemini"),
     ("aider", "aider"),
     ("cursor", "cursor-agent"),
+    ("qwen", "qwen"),
+    ("pi", "pi"),
     ("shell", ""),
 ];
 
@@ -45,6 +47,14 @@ fn installer(id: &str) -> Option<(&'static str, &'static str)> {
         "cursor" => (
             "curl -fsSL https://cursor.com/install | bash",
             "irm 'https://cursor.com/install?win32=true' | iex",
+        ),
+        "qwen" => (
+            "npm install -g @qwen-code/qwen-code",
+            "npm install -g @qwen-code/qwen-code",
+        ),
+        "pi" => (
+            "curl -fsSL https://pi.dev/install.sh | sh",
+            "irm https://pi.dev/install.ps1 | iex",
         ),
         _ => return None,
     })
@@ -404,6 +414,17 @@ mod tests {
         assert!(out.contains("potrzebny jest npm (Node.js"), "{out}");
         assert!(!out.contains("ran"), "{out}");
         assert!(installer("shell").is_none() && installer("mine").is_none());
+    }
+
+    #[test]
+    fn every_builtin_agent_but_the_shell_has_an_installer() {
+        for (id, _) in BUILTIN {
+            assert_eq!(installer(id).is_some(), *id != "shell", "{id}");
+        }
+        assert_eq!(command_for("qwen", &[]).as_deref(), Some("qwen"));
+        assert_eq!(command_for("pi", &[]).as_deref(), Some("pi"));
+        assert_eq!(installer("qwen").unwrap().0, "npm install -g @qwen-code/qwen-code");
+        assert_eq!(installer("pi").unwrap().0, "curl -fsSL https://pi.dev/install.sh | sh");
     }
 
     #[test]
