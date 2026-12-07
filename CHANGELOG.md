@@ -1,5 +1,18 @@
 # Zmiany
 
+## 0.2.15 (2026-12-07)
+
+- **Kolejność zakładek na pełnym ekranie.** Zakładki nad kafelkiem na pełnym ekranie (⌘E)
+  przeciągniesz w inne miejsce. Sesja zmienia miejsce wśród sesji swojego projektu, a projekt
+  (albo sesja upuszczona przy innym projekcie) przenosi całą ramkę, bo sesje projektu stoją
+  razem. Ta kolejność to także ⌘1–9 i kolejność ramek w siatce: kolumny zostają, a ramki
+  przesuwają się po nich. Puszczenie zakładki daleko od paska niczego nie zmienia.
+- **Zakładki po projektach.** Przy wielu sesjach ikona folderu na końcu paska grupuje zakładki
+  jak ramka w zakładkach: u góry jeden projekt na zakładkę, z liczbą sesji i kropką, która mówi,
+  czy któraś z nich pracuje albo czeka, a pod nim sesje wybranego projektu. Klik w projekt wraca
+  do jego ostatniej sesji. Wybór zostaje w układzie.
+- **Poprawka bezpieczeństwa.** serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650).
+
 ## 0.2.14 (2026-12-04)
 
 - **Qwen Code i Pi jako agenci.** W palecie projektów Tab wybiera teraz także `qwen` (Qwen Code)

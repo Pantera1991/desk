@@ -7,6 +7,10 @@ ignore = [
   # Timing variability in curve25519-dalek scalar subtraction: needs an
   # attacker timing desk's own key operations on the same machine.
   "RUSTSEC-2024-0344",
+  # Wrong scalar multiplication in the AVX-512 (IFMA) backend: curve25519-dalek
+  # compiles it only on a nightly rustc (its build.rs sets cfg(nightly)), and
+  # desk is built on stable, so that code is not in desk.
+  "RUSTSEC-2026-0620",
   # ring 0.16 AES may panic with overflow checks on: release builds have
   # them off, and a panic would only end that one rewrite.
   "RUSTSEC-2025-0009",
