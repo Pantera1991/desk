@@ -1,5 +1,15 @@
 # Zmiany
 
+## 0.2.16 (2026-12-07)
+
+- **Na pełnym ekranie każdy projekt liczy od 1.** ⌘1–9 skacze do sesji pokazanego projektu,
+  a ⌘← / ⌘→ (Ctrl⇧← / Ctrl⇧→ na Windows i Linuksie) do poprzedniego i następnego projektu, na jego
+  ostatnią sesję. W zakładkach po projektach sąsiednie projekty mają przy nazwie ⌘← i ⌘→, więc
+  widać, jak dojść do schowanych sesji. W jednym rzędzie numery innych projektów są przygaszone.
+  W siatce numeracja zostaje wspólna, a ⌘← / ⌘→ też przechodzi między projektami. W polu
+  tekstowym i w edytorze ⌘← / ⌘→ dalej skacze na początek i koniec linii. Oba skróty zmienisz
+  w Opcje → Skróty.
+
 ## 0.2.15 (2026-12-07)
 
 - **Kolejność zakładek na pełnym ekranie.** Zakładki nad kafelkiem na pełnym ekranie (⌘E)
