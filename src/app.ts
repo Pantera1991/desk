@@ -1406,8 +1406,9 @@ export class App {
     if (focus) this.tiles.get(key)?.focus();
   }
 
+  /** ⌘1–9: the i-th session in the grid; on a full screen the i-th of the shown project. */
   private focusIndex(i: number): void {
-    const key = L.flatten(this.layout.lanes)[i];
+    const key = this.numbered()[i];
     if (!key) return;
     if (this.tiles.get(key)?.isMinimized) this.toggleMinimized(key);
     this.setActive(key, true);
@@ -1448,8 +1449,48 @@ export class App {
     this.grid.classList.toggle("has-full", this.fullscreen !== null);
     for (const t of this.tiles.values()) t.el.classList.toggle("full", t.key === this.fullscreen);
     if (target) this.setActive(target, true);
-    this.renderStrip();
+    this.renumber();
+    this.renderChrome();
     this.fitAll();
+  }
+
+  /**
+   * The sessions ⌘1–9 go to, in order: every one in the grid; on a full screen
+   * those of the shown project only, each project counting from 1 (⌘← / ⌘→
+   * go to the other projects).
+   */
+  private numbered(): string[] {
+    const keys = L.flatten(this.layout.lanes).filter((k) => this.tiles.has(k));
+    if (this.fullscreen === null) return keys;
+    const project = this.projectOf(this.fullscreen);
+    return keys.filter((k) => this.projectOf(k) === project);
+  }
+
+  /** Each tile's number (header, tabs, bottom bar) as `numbered` counts it; on a full screen every project from 1. */
+  private renumber(): void {
+    const keys = L.flatten(this.layout.lanes).filter((k) => this.tiles.has(k));
+    const count = new Map<string, number>();
+    keys.forEach((k, i) => {
+      const project = this.projectOf(k);
+      const n = this.fullscreen === null ? i + 1 : (count.get(project) ?? 0) + 1;
+      count.set(project, n);
+      this.tiles.get(k)!.update({ index: n });
+    });
+    this.renderHere();
+  }
+
+  /** ⌘← / ⌘→: the project before or after the active one, in the grid's order (no wrapping round). */
+  private stepProject(step: -1 | 1): void {
+    const projects = this.projectOrder();
+    const at = this.active ? projects.indexOf(this.projectOf(this.active)) : -1;
+    const next = projects[at < 0 ? 0 : at + step];
+    if (next !== undefined) this.showProject(next);
+  }
+
+  /** Open projects in the grid's order (lane by lane, top to bottom), as the strip shows them. */
+  private projectOrder(): string[] {
+    const keys = L.flatten(this.layout.lanes).filter((k) => this.tiles.has(k));
+    return L.groups(keys, this.projectOf).map((g) => this.projectOf(g[0]));
   }
 
   /**
@@ -1467,25 +1508,31 @@ export class App {
     const dragged = (id: string) => (this.stripDrag?.has(id) ? " dragging" : "");
     const color = (project: string) => projectColor(project, this.layout.colors);
     const toggle = `<button class="strip-mode${grouped ? " sel" : ""}" data-strip-mode title="${escapeHtml(t(grouped ? "strip.flat" : "strip.projects"))}">${MODE_ICONS.tabs}</button>`;
+    const shown = this.projectOf(this.fullscreen!);
     if (!grouped) {
+      // Each project counts from 1; ⌘1–9 reach the shown one's, the others' numbers are faint.
       const tabs = tiles.map((t) => {
         const s = t.summary();
-        return `<button class="strip-tab state-${t.state}${t.key === this.fullscreen ? " sel" : ""}${dragged(t.key)}" data-key="${escapeHtml(t.key)}" title="${escapeHtml(t.path)}" style="--proj: ${color(this.projectOf(t.key))}"><span class="dot"></span><b>${escapeHtml(s.name)}</b> <span class="dim">${escapeHtml(s.label)}</span>${tabIndex(t)}</button>`;
+        const other = this.projectOf(t.key) !== shown ? " other" : "";
+        return `<button class="strip-tab state-${t.state}${t.key === this.fullscreen ? " sel" : ""}${other}${dragged(t.key)}" data-key="${escapeHtml(t.key)}" title="${escapeHtml(t.path)}" style="--proj: ${color(this.projectOf(t.key))}"><span class="dot"></span><b>${escapeHtml(s.name)}</b> <span class="dim">${escapeHtml(s.label)}</span>${tabIndex(t)}</button>`;
       });
       this.strip.innerHTML = `<div class="strip-row">${tabs.join("")}${toggle}</div>`;
       return;
     }
-    const shown = this.projectOf(this.fullscreen!);
     const cards = L.groups(
       tiles.map((t) => t.key),
       this.projectOf,
     ).map((keys) => ({ project: this.projectOf(keys[0]), tiles: keys.map((k) => this.tiles.get(k)!) }));
-    const projects = cards.map(({ project, tiles: mine }) => {
+    // The projects next to the shown one say which key reaches them.
+    const at = cards.findIndex((c) => c.project === shown);
+    const keyTo = (i: number) => (i === at - 1 ? keyText("prevProject") : i === at + 1 ? keyText("nextProject") : "");
+    const projects = cards.map(({ project, tiles: mine }, i) => {
       // The dot tells the most pressing state among the project's sessions.
       const states = mine.map((t) => t.state as string);
       const state = states.includes("waiting") ? "waiting" : states.includes("working") ? "working" : "idle";
       const count = mine.length > 1 ? ` <span class="dim">${mine.length}</span>` : "";
-      return `<button class="strip-tab state-${state}${project === shown ? " sel" : ""}${dragged(project)}" data-project="${escapeHtml(project)}" title="${escapeHtml(project)}" style="--proj: ${color(project)}"><span class="dot"></span><b>${escapeHtml(this.cardName(project))}</b>${count}</button>`;
+      const hint = keyTo(i) ? `<span class="strip-idx">${escapeHtml(keyTo(i))}</span>` : "";
+      return `<button class="strip-tab state-${state}${project === shown ? " sel" : ""}${dragged(project)}" data-project="${escapeHtml(project)}" title="${escapeHtml(project)}" style="--proj: ${color(project)}"><span class="dot"></span><b>${escapeHtml(this.cardName(project))}</b>${count}${hint}</button>`;
     });
     const sessions = (cards.find((c) => c.project === shown)?.tiles ?? []).map((t) => cardTab(t, t.key === this.fullscreen, dragged(t.key)));
     this.strip.innerHTML = `<div class="strip-row">${projects.join("")}${toggle}</div><nav class="card-tabs strip-sessions" style="--proj: ${color(shown)}">${sessions.join("")}</nav>`;
@@ -1504,7 +1551,9 @@ export class App {
     const keys = L.flatten(this.layout.lanes).filter((k) => this.tiles.has(k) && this.projectOf(k) === project);
     const last = this.lastIn.get(project);
     const key = last && keys.includes(last) ? last : keys[0];
-    if (key) this.setActive(key, true);
+    if (!key) return;
+    if (this.fullscreen === null && this.tiles.get(key)?.isMinimized) this.toggleMinimized(key);
+    this.setActive(key, true);
   }
 
   /**
@@ -1598,7 +1647,7 @@ export class App {
     this.layout.lanes = L.group(this.layout.lanes, this.projectOf);
     if (this.layout.autoLayout && !focus) ({ lanes: this.layout.lanes, widths: this.layout.widths } = L.prune(this.layout.lanes, this.layout.widths));
     this.layout.widths = this.layout.lanes.map((_, i) => (this.layout.widths[i] > 0 ? this.layout.widths[i] : 1));
-    L.flatten(this.layout.lanes).forEach((p, i) => this.tiles.get(p)?.update({ index: i + 1 }));
+    this.renumber();
     const shown = focus ? this.active ?? L.flatten(this.layout.lanes).find((k) => this.tiles.has(k)) : undefined;
     const lanes = shown ? [[shown]] : this.layout.lanes;
     if (shown) for (const t of this.tiles.values()) if (t.key !== shown) t.el.remove();
@@ -2602,6 +2651,8 @@ export class App {
     if (!action) return;
     // ⌘S in the side panel's editor saves the file there.
     if (action.type === "sessions" && (e.target as Element | null)?.closest?.(".cm-editor")) return;
+    // ⌘← / ⌘→ in a text field (a name, the editor) go to the line's start or end.
+    if (action.type === "project" && editsText(e.target)) return;
     const overlay = document.querySelector(".overlay");
     // ⇧⌘F in its own popup gives the input the focus again.
     const again = action.type === "findInFiles" && overlay?.classList.contains("find-overlay");
@@ -2733,6 +2784,9 @@ export class App {
       case "focus":
         this.focusIndex(a.index);
         break;
+      case "project":
+        this.stepProject(a.step);
+        break;
       case "fullscreen":
         this.toggleFullscreen();
         break;
@@ -2814,6 +2868,12 @@ async function ensureNotificationPermission(): Promise<void> {
   } catch {
     // Notifications are optional.
   }
+}
+
+/** A text field typed into (an input, the editor), not a terminal: its own keys win. */
+function editsText(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement) || target.closest(".xterm")) return false;
+  return target.isContentEditable || target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
 }
 
 /** The lock screen's password field (Linux): the one input that works while locked. */
