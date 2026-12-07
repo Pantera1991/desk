@@ -185,8 +185,12 @@ export class App {
   /** With the side panel open: the other sessions as mini cards, left of the active one. */
   private rail: HTMLElement;
   private top: HTMLElement;
-  /** Above a fullscreen tile: the open sessions and their ⌘1–9. */
+  /** Above a fullscreen tile: the open sessions and their ⌘1–9, or the projects and the shown one's sessions. */
   private strip: HTMLElement;
+  /** Tabs of the strip dimmed while one is dragged (session keys or projects); null: no drag. */
+  private stripDrag: Set<string> | null = null;
+  /** The session last active in each project: where a project's tab in the strip goes. */
+  private lastIn = new Map<string, string>();
   private footer: HTMLElement;
   private palette: Palette;
   private settings: Settings;
@@ -280,6 +284,16 @@ export class App {
         if (key) this.setActive(key, true);
       });
     }
+    this.strip.addEventListener("click", (e) => {
+      const target = e.target as HTMLElement;
+      if (target.closest("[data-strip-mode]")) return this.toggleStripProjects();
+      const project = target.closest<HTMLElement>("[data-project]")?.dataset.project;
+      if (project !== undefined) this.showProject(project);
+    });
+    this.strip.addEventListener("pointerdown", (e) => {
+      const tab = (e.target as HTMLElement).closest<HTMLElement>("[data-key], [data-project]");
+      if (tab) this.dragStripTab(e, tab);
+    });
     this.sidePanel = new Side(() => this.layout && this.render(), {
       project: () => this.activeProject(),
       insert: (text) => this.typeIntoActive(text),
@@ -605,6 +619,7 @@ export class App {
       sizes: boot.layout.sizes ?? {},
       modes: boot.layout.modes ?? {},
       tabs: boot.layout.tabs ?? {},
+      stripProjects: boot.layout.stripProjects ?? false,
       theme: boot.layout.theme ?? "desk",
       browser: boot.layout.browser ?? "auto",
       linkClick: boot.layout.linkClick ?? "desk",
@@ -1377,6 +1392,7 @@ export class App {
       this.save();
       this.render();
     }
+    this.lastIn.set(project, key);
     if (this.active !== key) {
       this.tiles.get(this.active ?? "")?.setActive(false);
       this.active = key;
@@ -1436,21 +1452,138 @@ export class App {
     this.fitAll();
   }
 
-  /** One tab per session, in ⌘1–9 order; the fullscreen one stands out. */
+  /**
+   * The tabs above a fullscreen tile, in ⌘1–9 order; the fullscreen one stands
+   * out. One per session, or (stripProjects) one per project with the shown
+   * project's sessions in a second row, as in a card showing tabs.
+   */
   private renderStrip(): void {
     const tiles = L.flatten(this.layout.lanes)
       .map((k) => this.tiles.get(k))
       .filter((t): t is Tile => t !== undefined);
     this.strip.hidden = this.fullscreen === null || tiles.length < 2;
     if (this.strip.hidden) return this.strip.replaceChildren();
-    this.strip.innerHTML = tiles
-      .map((t) => {
+    const grouped = this.layout.stripProjects;
+    const dragged = (id: string) => (this.stripDrag?.has(id) ? " dragging" : "");
+    const color = (project: string) => projectColor(project, this.layout.colors);
+    const toggle = `<button class="strip-mode${grouped ? " sel" : ""}" data-strip-mode title="${escapeHtml(t(grouped ? "strip.flat" : "strip.projects"))}">${MODE_ICONS.tabs}</button>`;
+    if (!grouped) {
+      const tabs = tiles.map((t) => {
         const s = t.summary();
-        return `<button class="strip-tab state-${t.state}${t.key === this.fullscreen ? " sel" : ""}" data-key="${escapeHtml(t.key)}" title="${escapeHtml(t.path)}" style="--proj: ${projectColor(this.projectOf(t.key), this.layout.colors)}"><span class="dot"></span><b>${escapeHtml(s.name)}</b> <span class="dim">${escapeHtml(s.label)}</span>${
-          t.index > 0 && t.index < 10 ? `<span class="strip-idx">${shortcut(`⌘${t.index}`)}</span>` : ""
-        }</button>`;
-      })
-      .join("");
+        return `<button class="strip-tab state-${t.state}${t.key === this.fullscreen ? " sel" : ""}${dragged(t.key)}" data-key="${escapeHtml(t.key)}" title="${escapeHtml(t.path)}" style="--proj: ${color(this.projectOf(t.key))}"><span class="dot"></span><b>${escapeHtml(s.name)}</b> <span class="dim">${escapeHtml(s.label)}</span>${tabIndex(t)}</button>`;
+      });
+      this.strip.innerHTML = `<div class="strip-row">${tabs.join("")}${toggle}</div>`;
+      return;
+    }
+    const shown = this.projectOf(this.fullscreen!);
+    const cards = L.groups(
+      tiles.map((t) => t.key),
+      this.projectOf,
+    ).map((keys) => ({ project: this.projectOf(keys[0]), tiles: keys.map((k) => this.tiles.get(k)!) }));
+    const projects = cards.map(({ project, tiles: mine }) => {
+      // The dot tells the most pressing state among the project's sessions.
+      const states = mine.map((t) => t.state as string);
+      const state = states.includes("waiting") ? "waiting" : states.includes("working") ? "working" : "idle";
+      const count = mine.length > 1 ? ` <span class="dim">${mine.length}</span>` : "";
+      return `<button class="strip-tab state-${state}${project === shown ? " sel" : ""}${dragged(project)}" data-project="${escapeHtml(project)}" title="${escapeHtml(project)}" style="--proj: ${color(project)}"><span class="dot"></span><b>${escapeHtml(this.cardName(project))}</b>${count}</button>`;
+    });
+    const sessions = (cards.find((c) => c.project === shown)?.tiles ?? []).map((t) => cardTab(t, t.key === this.fullscreen, dragged(t.key)));
+    this.strip.innerHTML = `<div class="strip-row">${projects.join("")}${toggle}</div><nav class="card-tabs strip-sessions" style="--proj: ${color(shown)}">${sessions.join("")}</nav>`;
+  }
+
+  /** The strip in one row of sessions, or by project: the terminal under it gets a new height. */
+  private toggleStripProjects(): void {
+    this.layout.stripProjects = !this.layout.stripProjects;
+    this.save();
+    this.renderStrip();
+    this.fitAll();
+  }
+
+  /** A project's tab in the strip: its session active last, else its first. */
+  private showProject(project: string): void {
+    const keys = L.flatten(this.layout.lanes).filter((k) => this.tiles.has(k) && this.projectOf(k) === project);
+    const last = this.lastIn.get(project);
+    const key = last && keys.includes(last) ? last : keys[0];
+    if (key) this.setActive(key, true);
+  }
+
+  /**
+   * Drag a tab of the strip along its row; the order is the layout's, so ⌘1–9
+   * and the grid follow. A project's tab moves its whole card. A session moves
+   * among its project's sessions; in the one-row strip, dragged past another
+   * project, its whole card moves (a project's sessions stay together).
+   */
+  private dragStripTab(e: PointerEvent, tab: HTMLElement): void {
+    if (this.locked) return;
+    const id = (tab.dataset.key ?? tab.dataset.project)!;
+    const row = tab.dataset.project !== undefined ? "projects" : tab.classList.contains("card-tab") ? "sessions" : "flat";
+    const selector = { flat: ".strip-tab[data-key]", projects: ".strip-tab[data-project]", sessions: ".card-tab[data-key]" }[row];
+    const project = row === "projects" ? id : this.projectOf(id);
+    const of: L.ProjectOf = row === "flat" ? this.projectOf : row === "projects" ? (p) => p : () => project;
+    const tile = row === "projects" ? undefined : this.tiles.get(id)?.summary();
+    const sessionName = tile ? (row === "flat" ? `${tile.name} ${tile.label}` : tile.label) : "";
+    const n = L.flatten(this.layout.lanes).filter((k) => this.tiles.has(k) && this.projectOf(k) === project).length;
+    const cardName = n > 1 ? `${this.cardName(project)} · ${sessionsLabel(n)}` : this.cardName(project);
+    const idOf = (el: HTMLElement) => (el.dataset.key ?? el.dataset.project)!;
+    // The strip may be drawn again meanwhile (a session changes state): find the tabs on every move.
+    const dim = (ids: string[]) => {
+      this.stripDrag = new Set(ids);
+      for (const el of this.strip.querySelectorAll<HTMLElement>(selector)) el.classList.toggle("dragging", this.stripDrag.has(idOf(el)));
+    };
+    let drop: L.TabDrop | null = null;
+    watchDrag(e, {
+      start: () => dim([id]),
+      move: (ev) => {
+        const tabs = [...this.strip.querySelectorAll<HTMLElement>(selector)];
+        const ids = tabs.map(idOf);
+        // Far above or below the strip: let go there and nothing moves.
+        const r = this.strip.getBoundingClientRect();
+        const near = tabs.length > 0 && ev.clientY > r.top - r.height && ev.clientY < r.bottom + r.height;
+        drop = near ? L.tabDrop(ids, id, of, tabsAt(tabs, ev.clientX)) : null;
+        const whole = drop?.kind === "card";
+        dim(whole && row === "flat" ? ids.filter((k) => this.projectOf(k) === project) : [id]);
+        label(whole || row === "projects" ? cardName : sessionName, ev);
+        if (!drop) return mark(null);
+        const end = drop.slot >= tabs.length;
+        const b = tabs[end ? tabs.length - 1 : drop.slot].getBoundingClientRect();
+        mark({ x: end ? b.right - 2 : Math.max(0, b.left - 1), y: b.top, w: 3, h: b.height });
+      },
+      drop: (ev) => {
+        this.stripDrag = null;
+        this.renderStrip();
+        if (!ev || !drop) return;
+        if (drop.kind === "session") this.moveSession(id, drop.before);
+        else this.moveCardBefore(project, drop.before);
+      },
+    });
+  }
+
+  /** Put a session before `before` among its project's sessions (null: last). */
+  private moveSession(key: string, before: string | null): void {
+    const project = this.projectOf(key);
+    const mates = L.flatten(this.layout.lanes).filter((k) => k !== key && this.projectOf(k) === project);
+    const index = before === null ? mates.length : mates.indexOf(before);
+    if (index < 0) return;
+    this.layout.lanes = L.moveInGroup(this.layout.lanes, key, this.projectOf, index);
+    this.changed();
+  }
+
+  /** Put a project's card before `before`'s in reading order (null: last); the grid keeps its columns. */
+  private moveCardBefore(project: string, before: string | null): void {
+    const old = this.layout.lanes;
+    this.layout.lanes = L.reorderCard(old, project, this.projectOf, before);
+    if (this.layout.lanes === old) return;
+    // A card now in another lane takes a height like the cards that stayed there.
+    const laneOf = (lanes: L.Lanes, p: string) => lanes.findIndex((l) => l.some((k) => this.projectOf(k) === p));
+    const cards = L.groups(L.flatten(this.layout.lanes), this.projectOf).map((keys) => this.projectOf(keys[0]));
+    const moved = new Set(cards.filter((p) => laneOf(old, p) !== laneOf(this.layout.lanes, p)));
+    for (const p of moved) {
+      const stayed = L.groups(this.layout.lanes[laneOf(this.layout.lanes, p)], this.projectOf).filter((keys) => !moved.has(this.projectOf(keys[0])));
+      const heights = stayed.map((keys) => this.layout.heights[this.projectOf(keys[0])] ?? this.cardHeight(keys));
+      if (heights.length) this.layout.heights[p] = average(heights);
+      else delete this.layout.heights[p];
+    }
+    this.changed();
   }
 
   // ---- layout ------------------------------------------------------------
@@ -1593,11 +1726,7 @@ export class App {
     const tabs = keys
       .map((k) => this.tiles.get(k))
       .filter((t): t is Tile => t !== undefined)
-      .map((t) => {
-        const s = t.summary();
-        const idx = t.index > 0 && t.index < 10 ? `<span class="strip-idx">${shortcut(`⌘${t.index}`)}</span>` : "";
-        return `<button class="card-tab state-${t.state}${t.key === shown ? " sel" : ""}" data-key="${escapeHtml(t.key)}" title="${escapeHtml(t.path)}"><span class="dot"></span><span class="card-tab-name">${escapeHtml(s.label)}</span>${idx}</button>`;
-      });
+      .map((t) => cardTab(t, t.key === shown));
     const note = bar.classList.contains("tight") ? `<span class="card-tabs-note">${escapeHtml(t("card.tight"))}</span>` : "";
     bar.innerHTML = tabs.join("") + note;
   }
@@ -2633,6 +2762,25 @@ function cardTitles(head: HTMLElement): void {
 
 function laneHint(): string {
   return t("lane.hint", { keys: keysIn("⌘P") });
+}
+
+/** A session's ⌘1–9 on its tab, when it has one. */
+function tabIndex(t: Tile): string {
+  return t.index > 0 && t.index < 10 ? `<span class="strip-idx">${shortcut(`⌘${t.index}`)}</span>` : "";
+}
+
+/** A session's tab in a card showing tabs (and in the strip's second row): state, name and ⌘1–9. */
+function cardTab(t: Tile, sel: boolean, extra = ""): string {
+  return `<button class="card-tab state-${t.state}${sel ? " sel" : ""}${extra}" data-key="${escapeHtml(t.key)}" title="${escapeHtml(t.path)}"><span class="dot"></span><span class="card-tab-name">${escapeHtml(t.summary().label)}</span>${tabIndex(t)}</button>`;
+}
+
+/** Where the pointer is along a row of tabs, counted in tabs (2.5: half way across the third). */
+function tabsAt(tabs: HTMLElement[], x: number): number {
+  for (let i = 0; i < tabs.length; i++) {
+    const r = tabs[i].getBoundingClientRect();
+    if (x < r.right) return i + Math.max(0, (x - r.left) / Math.max(1, r.width));
+  }
+  return tabs.length;
 }
 
 /** Where a dragged card lands: before the `index`-th card of `lane`, or in a new lane there (index -1). */

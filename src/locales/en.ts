@@ -57,6 +57,8 @@ export const en: Messages = {
   "card.row": "Sessions side by side",
   "card.tabs": "Sessions as tabs",
   "card.tight": "too tight: tabs",
+  "strip.projects": "Tabs by project: the project, its sessions below",
+  "strip.flat": "Every session in one row",
   "drag.newLane": "new column",
   "drag.lane": "column {n}",
   "drag.staysInCard": "a session stays in its project's card",

@@ -2359,17 +2359,62 @@ button.danger {
   flex: 1 1 0;
 }
 
-/* ---- tabs above a fullscreen tile: the sessions and their ⌘1–9 ---- */
+/* ---- tabs above a fullscreen tile: the sessions and their ⌘1–9, or the projects
+   and the shown one's sessions in a second row (as in a card showing tabs) ---- */
 .strip {
   flex: none;
   display: flex;
-  height: calc(24px * var(--ui-scale));
+  flex-direction: column;
   border-bottom: 1px solid var(--line);
   background: var(--bg);
 }
 
 .strip[hidden] {
   display: none;
+}
+
+.strip-row {
+  display: flex;
+  height: calc(23px * var(--ui-scale));
+}
+
+.strip > .card-tabs {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+
+.strip-tab.dragging {
+  opacity: 0.4;
+}
+
+/* one row of sessions or tabs by project */
+.strip-mode {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: calc(28px * var(--ui-scale));
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.strip-mode:hover {
+  color: var(--fg);
+}
+
+.strip-mode.sel {
+  color: var(--accent);
+}
+
+.strip-mode svg {
+  width: calc(11px * var(--ui-scale));
+  height: calc(11px * var(--ui-scale));
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
 }
 
 .strip-tab {
@@ -2389,10 +2434,6 @@ button.danger {
   white-space: nowrap;
   overflow: hidden;
   cursor: pointer;
-}
-
-.strip-tab:last-child {
-  border-right: 0;
 }
 
 .strip-tab:hover {

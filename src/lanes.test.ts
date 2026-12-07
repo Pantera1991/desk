@@ -16,10 +16,12 @@ import {
   place,
   prune,
   remove,
+  reorderCard,
   restore,
   setLaneCount,
   shortestLane,
   split,
+  tabDrop,
 } from "./lanes";
 
 // Session keys as in sessions.ts: "/a" is the main session, "codex#0:/a" another one of /a.
@@ -143,6 +145,73 @@ describe("lanes", () => {
     expect(moveInGroup(l, "/a", of, 2)).toEqual([["/b", "claude#1:/a", "shell#0:/a", "/a"], ["/c"]]);
     expect(moveInGroup(l, "/a", of, 99)).toEqual([["/b", "claude#1:/a", "shell#0:/a", "/a"], ["/c"]]);
     expect(moveInGroup(l, "/x", of, 0)).toBe(l);
+  });
+
+  it("moves a card in reading order, each lane keeping its number of cards", () => {
+    const l = [["/a", "claude#1:/a", "/b"], ["/c"]];
+    // To the front: the cards flow through the lanes, so /b goes on to the second one.
+    expect(reorderCard(l, "/c", of, "/a")).toEqual([["/c", "/a", "claude#1:/a"], ["/b"]]);
+    expect(reorderCard(l, "/a", of, null)).toEqual([["/b", "/c"], ["/a", "claude#1:/a"]]);
+    // Inside one lane the others stay where they are.
+    expect(reorderCard(l, "/b", of, "/a")).toEqual([["/b", "/a", "claude#1:/a"], ["/c"]]);
+    // An empty lane stays empty, so the grid keeps its columns.
+    expect(reorderCard([["/a"], [], ["/b"]], "/b", of, "/a")).toEqual([["/b"], [], ["/a"]]);
+    expect(reorderCard(l, "/x", of, "/a")).toBe(l);
+    expect(reorderCard(l, "/a", of, "/x")).toBe(l);
+    expect(reorderCard(l, "/a", of, "/a")).toBe(l);
+  });
+
+  describe("dropping a tab in a row of tabs", () => {
+    // Tabs in ⌘1–9 order: /a has three sessions (tabs 0–2), /b two (3–4), /c one (5).
+    const keys = ["/a", "claude#1:/a", "claude#2:/a", "/b", "claude#1:/b", "/c"];
+
+    it("moves a session among its project's sessions, to the nearest gap", () => {
+      expect(tabDrop(keys, "claude#2:/a", of, 0.3)).toEqual({ slot: 0, kind: "session", before: "/a" });
+      expect(tabDrop(keys, "/a", of, 1.6)).toEqual({ slot: 2, kind: "session", before: "claude#2:/a" });
+      expect(tabDrop(keys, "/a", of, 2.7)).toEqual({ slot: 3, kind: "session", before: null });
+      expect(tabDrop(keys, "/a", of, 3)).toEqual({ slot: 3, kind: "session", before: null });
+    });
+
+    it("changes nothing right next to the tab itself", () => {
+      expect(tabDrop(keys, "/a", of, 0.4)).toBeNull();
+      expect(tabDrop(keys, "/a", of, 1.2)).toBeNull();
+      expect(tabDrop(keys, "/c", of, 5.5)).toBeNull();
+    });
+
+    it("moves the whole card past another project, to that card's nearer end", () => {
+      expect(tabDrop(keys, "/c", of, 0.2)).toEqual({ slot: 0, kind: "card", before: "/a" });
+      expect(tabDrop(keys, "/c", of, 1.4)).toEqual({ slot: 0, kind: "card", before: "/a" });
+      expect(tabDrop(keys, "/c", of, 3.2)).toEqual({ slot: 3, kind: "card", before: "/b" });
+      expect(tabDrop(keys, "claude#1:/a", of, 5.8)).toEqual({ slot: 6, kind: "card", before: null });
+      expect(tabDrop(keys, "/a", of, 99)).toEqual({ slot: 6, kind: "card", before: null });
+      expect(tabDrop(keys, "/c", of, -5)).toEqual({ slot: 0, kind: "card", before: "/a" });
+    });
+
+    it("the near end of a neighbour is the edge of its own card", () => {
+      // Half way into /b from /a's side: /a's last place.
+      expect(tabDrop(keys, "/a", of, 3.4)).toEqual({ slot: 3, kind: "session", before: null });
+      expect(tabDrop(keys, "claude#1:/b", of, 2.6)).toEqual({ slot: 3, kind: "session", before: "/b" });
+      // Already there: nothing to do.
+      expect(tabDrop(keys, "claude#2:/a", of, 3.4)).toBeNull();
+      expect(tabDrop(keys, "/b", of, 2.6)).toBeNull();
+      expect(tabDrop(keys, "/c", of, 4.6)).toBeNull();
+    });
+
+    it("a row of projects moves cards, a row of one project's sessions moves sessions", () => {
+      const projects = ["/a", "/b", "/c"];
+      const self = (p: string) => p;
+      expect(tabDrop(projects, "/c", self, 0.4)).toEqual({ slot: 0, kind: "card", before: "/a" });
+      expect(tabDrop(projects, "/a", self, 2.6)).toEqual({ slot: 3, kind: "card", before: null });
+      expect(tabDrop(projects, "/a", self, 1.3)).toBeNull();
+      const sessions = keys.slice(0, 3);
+      const mine = () => "/a";
+      expect(tabDrop(sessions, "claude#2:/a", mine, 0.2)).toEqual({ slot: 0, kind: "session", before: "/a" });
+      expect(tabDrop(sessions, "/a", mine, 9)).toEqual({ slot: 3, kind: "session", before: null });
+    });
+
+    it("ignores a tab it does not know", () => {
+      expect(tabDrop(keys, "/x", of, 0)).toBeNull();
+    });
   });
 
   it("drops empty lanes together with their widths", () => {

@@ -46,6 +46,9 @@ pub struct Layout {
     pub modes: std::collections::BTreeMap<String, String>,
     /// The session a card in tabs shows, by card.
     pub tabs: std::collections::BTreeMap<String, String>,
+    /// The tabs above a fullscreen tile: one per project, the sessions of the
+    /// shown one in a second row; off = every session in one row.
+    pub strip_projects: bool,
     /// Color theme id (see src/themes.ts).
     pub theme: String,
     /// Where web pages open outside desk: "auto" (Brave, then Chrome),
@@ -197,6 +200,7 @@ impl Default for Layout {
             sizes: Default::default(),
             modes: Default::default(),
             tabs: Default::default(),
+            strip_projects: false,
             theme: "desk".into(),
             browser: "auto".into(),
             link_click: "desk".into(),
@@ -518,6 +522,19 @@ mod tests {
         save(&p, &l).unwrap();
         assert!(std::fs::read_to_string(&p).unwrap().contains(r#""externalEditors""#));
         assert_eq!(load(&p).external_editors, vec![typora]);
+    }
+
+    #[test]
+    fn fullscreen_tabs_are_one_row_in_old_files_and_round_trip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("layout.json");
+        std::fs::write(&p, r#"{"version":1}"#).unwrap();
+        assert!(!load(&p).strip_projects);
+        std::fs::write(&p, r#"{"version":1,"stripProjects":true}"#).unwrap();
+        assert!(load(&p).strip_projects);
+        let l = Layout { strip_projects: true, ..Layout::default() };
+        save(&p, &l).unwrap();
+        assert!(load(&p).strip_projects);
     }
 
     #[test]
