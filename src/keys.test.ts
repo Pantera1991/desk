@@ -47,6 +47,17 @@ describe("actionFor", () => {
     expect(mac(k("0"))).toEqual({ type: "font", step: 0 });
   });
 
+  it("⌘← / ⌘→ go to the project before or after (Ctrl⇧← / Ctrl⇧→ elsewhere)", () => {
+    expect(mac(k("ArrowLeft"))).toEqual({ type: "project", step: -1 });
+    expect(mac(k("ArrowRight"))).toEqual({ type: "project", step: 1 });
+    expect(mac(k("ArrowLeft", { shiftKey: true }))).toBeNull(); // ⇧⌘← selects to the line start in text
+    const other = { key: "ArrowRight", code: "ArrowRight", metaKey: false, ctrlKey: true, shiftKey: true, altKey: false };
+    expect(actionFor(other, "linux")).toEqual({ type: "project", step: 1 });
+    expect(actionFor(other, "windows")).toEqual({ type: "project", step: 1 });
+    expect(keyText("prevProject", "mac")).toBe("⌘←");
+    expect(keyText("nextProject", "windows")).toBe("Ctrl⇧→");
+  });
+
   it("findInFiles is Super+Shift+F on mac and Ctrl+Alt+Shift+F elsewhere", () => {
     expect(actionFor({ key: "F", code: "KeyF", metaKey: true, ctrlKey: false, shiftKey: true, altKey: false }, "mac")).toEqual({ type: "findInFiles" });
     const other = { key: "F", code: "KeyF", metaKey: false, ctrlKey: true, shiftKey: true, altKey: true };
@@ -171,7 +182,7 @@ describe("custom shortcuts", () => {
     expect(clashWith("palette", "Super+KeyC", "mac")).toBe("kopiuj");
     expect(clashWith("docker", "Super+KeyG", "mac")).toBe(t("reserved.promptRewrite"));
     expect(t("reserved.promptRewrite")).not.toBe("reserved.promptRewrite");
-    expect(clashWith("palette", "Super+Digit4", "mac")).toBe("skok do kafelka");
+    expect(clashWith("palette", "Super+Digit4", "mac")).toBe(t("fixed.focus"));
     expect(clashWith("palette", "Super+KeyP", "mac")).toBeNull(); // its own
     expect(clashWith("palette", "Super+KeyI", "mac")).toBeNull();
   });
@@ -224,7 +235,8 @@ describe("the Start (Super) key on Linux", () => {
   it("keeps Ctrl+Shift where GNOME takes Start first (P, L, S, N, D, O)", () => {
     setSuperKeys(true);
     try {
-      for (const id of ["palette", "arrange", "sessions", "new", "sub", "settings"]) expect(keyText(id, "linux")).toMatch(/^Ctrl⇧/);
+      // ← and → with Start move windows to half the screen in GNOME.
+      for (const id of ["palette", "arrange", "sessions", "new", "sub", "settings", "prevProject", "nextProject"]) expect(keyText(id, "linux")).toMatch(/^Ctrl⇧/);
       expect(win("KeyP")).toBeNull();
       expect(actionFor({ key: "P", code: "KeyP", metaKey: false, shiftKey: true, altKey: false, ctrlKey: true }, "linux")).toEqual({ type: "palette" });
     } finally {

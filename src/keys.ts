@@ -27,6 +27,7 @@ export type Action =
   | { type: "upload" }
   | { type: "run" }
   | { type: "focus"; index: number }
+  | { type: "project"; step: -1 | 1 }
   | { type: "fullscreen" }
   | { type: "minimize" }
   | { type: "arrange" }
@@ -87,6 +88,9 @@ export const BINDINGS: Binding[] = [
   { id: "exitFullscreen", group: "tiles", action: { type: "exitFullscreen" }, mac: ["Super+Escape"], other: [] }, // Ctrl+Shift+Esc is the Task Manager
   { id: "minimize", group: "tiles", action: { type: "minimize" }, mac: ["Super+KeyJ"] },
   { id: "arrange", group: "tiles", action: { type: "arrange" }, mac: ["Super+KeyL"] },
+  // The project before or after the active one (its tabs on a full screen); a text field keeps them (line start / end).
+  { id: "prevProject", group: "tiles", action: { type: "project", step: -1 }, mac: ["Super+ArrowLeft"] },
+  { id: "nextProject", group: "tiles", action: { type: "project", step: 1 }, mac: ["Super+ArrowRight"] },
   { id: "close", group: "tiles", action: { type: "close" }, mac: ["Super+KeyQ"] },
   { id: "kill", group: "tiles", action: { type: "kill" }, mac: ["Super+Shift+KeyQ"], other: ["Control+Shift+Backspace"] },
   // Like a browser's "reopen closed tab" (⌘Z stays undo in text fields).
@@ -172,8 +176,9 @@ export function superKeyEvent(k: SuperKey): KeyboardEventInit {
 }
 
 /** Start+ combinations GNOME takes before any window sees them: monitors,
- *  lock, quick settings, notifications, desktop, rotation lock. These stay on Ctrl+Shift. */
-const GNOME_TAKES = new Set(["Super+KeyP", "Super+KeyL", "Super+KeyS", "Super+KeyN", "Super+KeyD", "Super+KeyO"]);
+ *  lock, quick settings, notifications, desktop, rotation lock, a window to
+ *  half the screen. These stay on Ctrl+Shift. */
+const GNOME_TAKES = new Set(["Super+KeyP", "Super+KeyL", "Super+KeyS", "Super+KeyN", "Super+KeyD", "Super+KeyO", "Super+ArrowLeft", "Super+ArrowRight"]);
 
 function defaults(b: Binding, platform: Platform): string[] {
   if (platform === "mac") return b.mac;

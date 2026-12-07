@@ -2387,6 +2387,11 @@ button.danger {
   opacity: 0.4;
 }
 
+/* one row: ⌘1–9 reach the shown project's sessions, other projects' numbers are faint */
+.strip-tab.other .strip-idx {
+  opacity: 0.4;
+}
+
 /* one row of sessions or tabs by project */
 .strip-mode {
   flex: none;

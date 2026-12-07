@@ -97,6 +97,12 @@ Przy wielu projektach ikona folderu na końcu paska grupuje zakładki jak ramka 
 jeden projekt na zakładkę (kropka pokazuje, czy któraś z jego sesji pracuje albo czeka), pod nim
 sesje wybranego projektu. Klik w projekt wraca do jego ostatniej sesji. Wybór zostaje w układzie.
 
+Na pełnym ekranie każdy projekt liczy swoje sesje od 1: ⌘1–9 skacze do sesji pokazanego projektu,
+a ⌘← / ⌘→ do poprzedniego i następnego projektu (do jego ostatniej sesji). W zakładkach po projektach
+sąsiednie projekty mają przy nazwie ⌘← i ⌘→, a w jednym rzędzie numery innych projektów są przygaszone.
+Po ⌘Esc wraca zwykła numeracja całej siatki. W polu tekstowym i w edytorze ⌘← / ⌘→ zostają skokiem na
+początek i koniec linii.
+
 Zakładki przeciągniesz w inne miejsce. Sesja zmienia miejsce wśród sesji swojego projektu, a projekt
 (albo sesja upuszczona przy innym projekcie) przenosi całą ramkę, bo sesje projektu stoją razem.
 Ta kolejność to ⌘1–9 i kolejność ramek w siatce: kolumny zostają, ramki przesuwają się po nich jak
@@ -160,7 +166,7 @@ Zmieniają okno i terminale od razu.
 
 | Okno | | Kafelki | |
 |---|---|---|---|
-| ⌘P | projekty (paleta) | ⌘1–9 | skok do kafelka |
+| ⌘P | projekty (paleta) | ⌘1–9 | skok do kafelka (na pełnym ekranie: do sesji pokazanego projektu) |
 | ⌘N | nowy projekt | ⌘E / ⌘↵ | ekran pełny, ⌘Esc wraca |
 | ⌘D | druga sesja w projekcie | ⌘J | zwiń do nagłówka z ostatnią linią (⌘J albo klik rozwija) |
 | ⌘T | terminal w projekcie kafelka | ⌘Q | zamknij kafelek (sesja zostaje) |
@@ -168,7 +174,7 @@ Zmieniają okno i terminale od razu.
 | ⌘U | uruchom (dev serwer, testy...) | ✎ | nazwij kafelek (albo prawy klik na tytule), pusta nazwa wraca do domyślnej |
 | ⌘R | rozmowa | ⌘L | ułóż ramki od nowa |
 | ⌘S | zapisane i ostatnie rozmowy Claude w projekcie | ⌘⇧T | przywróć zamknięty kafelek |
-| ⌘Y | sesje w tle (bez kafelka) | | |
+| ⌘Y | sesje w tle (bez kafelka) | ⌘← / ⌘→ | poprzedni / następny projekt |
 | ⌘W | podgląd obok | **Terminal** | |
 | ⌘K | kawa | ⌘= / ⌘- / ⌘0 | czcionka większa / mniejsza / zwykła |
 | ⌘B | blokada | ⌘C / ⌘V | kopiuj zaznaczenie / wklej |
