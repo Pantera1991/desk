@@ -56,6 +56,8 @@ export const pl = {
   "card.row": "Sesje obok siebie",
   "card.tabs": "Sesje jako zakładki",
   "card.tight": "za ciasno: zakładki",
+  "strip.projects": "Zakładki po projektach: projekt, a pod nim jego sesje",
+  "strip.flat": "Wszystkie sesje w jednym rzędzie",
   "drag.newLane": "nowa kolumna",
   "drag.lane": "kolumna {n}",
   "drag.staysInCard": "sesja zostaje w ramce projektu",

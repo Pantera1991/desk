@@ -118,6 +118,68 @@ export function moveInGroup(lanes: Lanes, key: string, of: ProjectOf, index: num
 }
 
 /**
+ * Move a project's card before `before`'s card in reading order (lane by lane,
+ * top to bottom; null: after the last). The cards flow through the lanes as
+ * they are: each lane keeps its number of cards, so the grid keeps its columns
+ * and a card at the end of a lane may pass on to the next one.
+ */
+export function reorderCard(lanes: Lanes, project: string, of: ProjectOf, before: string | null): Lanes {
+  const perLane = lanes.map((l) => groups(l, of));
+  const cards = perLane.flat();
+  const from = cards.findIndex((c) => of(c[0]) === project);
+  if (from < 0 || before === project) return lanes;
+  const [card] = cards.splice(from, 1);
+  const at = before === null ? cards.length : cards.findIndex((c) => of(c[0]) === before);
+  if (at < 0) return lanes;
+  cards.splice(at, 0, card);
+  let i = 0;
+  return perLane.map((l) => cards.slice(i, (i += l.length)).flat());
+}
+
+/** What dropping a dragged tab does: see `tabDrop`. */
+export interface TabDrop {
+  /** The gap the drop mark shows: 0 before the first tab, the number of tabs after the last. */
+  slot: number;
+  /** "session": it moves among its project's sessions; "card": its whole card moves. */
+  kind: "session" | "card";
+  /** The session (kind "session") or project (kind "card") it goes before; null: after the last. */
+  before: string | null;
+}
+
+/**
+ * Dropping `key` in a row of tabs (`keys`, a project's sessions next to each
+ * other) at `at`, the pointer counted in tabs (2.5: half way across the third).
+ * Among its own project's sessions it takes the nearest gap; over another
+ * project the whole card moves, to the nearer end of that project's tabs.
+ * null: nothing changes.
+ */
+export function tabDrop(keys: string[], key: string, of: ProjectOf, at: number): TabDrop | null {
+  const from = keys.indexOf(key);
+  if (from < 0) return null;
+  const project = of(key);
+  let start = from;
+  while (start > 0 && of(keys[start - 1]) === project) start--;
+  let end = from + 1;
+  while (end < keys.length && of(keys[end]) === project) end++;
+  const pos = Math.max(0, Math.min(at, keys.length));
+  let slot = Math.round(pos);
+  if (pos < start || pos > end) {
+    const i = Math.min(Math.floor(pos), keys.length - 1);
+    const other = of(keys[i]);
+    let s = i;
+    while (s > 0 && of(keys[s - 1]) === other) s--;
+    let e = i + 1;
+    while (e < keys.length && of(keys[e]) === other) e++;
+    slot = pos - s < (e - s) / 2 ? s : e;
+  }
+  if (slot >= start && slot <= end) {
+    if (slot === from || slot === from + 1) return null;
+    return { slot, kind: "session", before: slot < end ? keys[slot] : null };
+  }
+  return { slot, kind: "card", before: slot < keys.length ? of(keys[slot]) : null };
+}
+
+/**
  * Where a newly opened session goes when desk places it: in its project's
  * card if there is one, else in an empty lane, else in a new lane while
  * fewer than `maxLanes`, else in the lane with the fewest sessions.

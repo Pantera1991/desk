@@ -71,6 +71,8 @@ export interface Layout {
   modes: Record<string, CardMode>;
   /** The session a card in tabs shows, by card. */
   tabs: Record<string, string>;
+  /** The tabs above a fullscreen tile: one per project and the shown one's sessions below; off = all sessions in one row. */
+  stripProjects: boolean;
   /** Color theme id (themes.ts). */
   theme: string;
   /** Web pages outside desk: "auto" (Brave, then Chrome), "brave", "chrome", "system". */

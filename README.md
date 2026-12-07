@@ -93,6 +93,15 @@ okno). Na Windows i Linuksie skrót to Ctrl+`, włączany w Opcjach.
 projekt, rodzaj sesji i skrót. Klik w zakładkę przełącza sesję, a zamknięcie kafelka zostawia pełny
 ekran na sąsiednim.
 
+Przy wielu projektach ikona folderu na końcu paska grupuje zakładki jak ramka w zakładkach: u góry
+jeden projekt na zakładkę (kropka pokazuje, czy któraś z jego sesji pracuje albo czeka), pod nim
+sesje wybranego projektu. Klik w projekt wraca do jego ostatniej sesji. Wybór zostaje w układzie.
+
+Zakładki przeciągniesz w inne miejsce. Sesja zmienia miejsce wśród sesji swojego projektu, a projekt
+(albo sesja upuszczona przy innym projekcie) przenosi całą ramkę, bo sesje projektu stoją razem.
+Ta kolejność to ⌘1–9 i kolejność ramek w siatce: kolumny zostają, ramki przesuwają się po nich jak
+tekst. Puszczenie zakładki daleko od paska niczego nie zmienia.
+
 ### Skróty pod Ciebie
 
 ![Opcje, zakładka Skróty: lista akcji z ich skrótami, każdy do zmiany](docs/shortcuts.png)
