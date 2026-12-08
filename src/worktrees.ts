@@ -10,6 +10,9 @@ export const SIZE_FRESH_MS = 600_000;
 /** Sizes counted at once. */
 const SIZE_WORKERS = 4;
 
+/** Ignored files and folders a confirmation names before it only counts them. */
+const IGNORED_SHOWN = 6;
+
 /** Branches that are never deleted with their worktree (worktrees.rs PROTECTED). */
 const PROTECTED = ["main", "master", "develop"];
 
@@ -134,7 +137,9 @@ function singleMessage(item: RemoveItem): string {
 /** What the confirmation says. `group`: asked from the row of merged worktrees, even for one. */
 export function removeQuestion(items: RemoveItem[], parentName: string, group = items.length > 1): RemoveQuestion {
   const ignored = [...new Set(items.flatMap((i) => i.state?.ignored ?? []))];
-  const warning = ignored.length ? t("palette.wtIgnored", { list: ignored.join(", ") }) : undefined;
+  const rest = ignored.length - IGNORED_SHOWN;
+  const list = ignored.slice(0, IGNORED_SHOWN).join(", ") + (rest > 0 ? ` … (+${rest})` : "");
+  const warning = ignored.length ? t("palette.wtIgnored", { list }) : undefined;
   if (!group) return { message: singleMessage(items[0]), warning };
   const sizes = items.map((i) => i.sizeBytes).filter((b) => b !== undefined);
   const total = sizes.length ? sizes.reduce((a, b) => a + b, 0) : undefined;

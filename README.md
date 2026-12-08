@@ -133,7 +133,7 @@ Zmieniają okno i terminale od razu.
 
 | | |
 |---|---|
-| **Projekty** | Sam znajduje repo git i projekty z `~/.claude/projects`. Worktree są pod repo głównym, a ręcznie dodasz dowolny folder. |
+| **Projekty** | Sam znajduje repo git i projekty z `~/.claude/projects`. Worktree są pod repo głównym: scalone zwinięte w jeden wiersz, `⌘⌫` usuwa niepotrzebne. Ręcznie dodasz dowolny folder. |
 | **Nowy projekt** | ⌘N tworzy folder (opcjonalnie `git init`) i od razu otwiera w nim sesję. |
 | **Klonowanie z GitHuba** | ⌘P i ⌘N podpowiadają Twoje repozytoria i repozytoria Twoich organizacji (przez GitHub CLI, `gh`); wybrane klonuje do folderu projektów. Dokładna nazwa repozytorium i Enter klonują je także wtedy, gdy lista jeszcze się wczytuje albo repozytorium powstało przed chwilą: zanim desk założy pusty folder, pyta GitHuba. W oknie ⌘N repozytorium o wpisanej nazwie jest od razu zaznaczone, a ↑ je odznacza. Opcje → Ogólne → GitHub pokazuje, czy `gh` jest zainstalowany i zalogowany i ile repozytoriów widać, łączy z GitHubem jednym przyciskiem (kod do wpisania na github.com), a „Sprawdź teraz” od razu dociąga świeżo założone repozytorium. |
 | **Autostart** | W Opcjach wybierasz projekty, które startują z desk. Domyślnie żaden. |

@@ -24,7 +24,7 @@ pub struct WorktreeState {
     pub ahead: usize,
     /// The base it is merged into, else the closest one ("upstream/main").
     pub base: Option<String>,
-    /// Ignored files and folders at the top of the worktree ("target/", ".env").
+    /// Ignored files and folders, as `git status` names them ("src-tauri/target/", ".env").
     pub ignored: Vec<String>,
 }
 
@@ -42,16 +42,6 @@ fn git(dir: &Path, args: &[&str], timeout: Duration) -> Option<(i32, String, Str
 fn read(dir: &Path, args: &[&str]) -> Option<String> {
     let (code, out, _) = git(dir, args, READ)?;
     (code == 0).then_some(out)
-}
-
-/// The top-level name of an ignored path from `git status`: "target/" for
-/// anything inside a folder, ".env" for a file.
-fn top_level(path: &str) -> String {
-    let path = path.trim_matches('"');
-    match path.split_once('/') {
-        Some((dir, _)) => format!("{dir}/"),
-        None => path.to_string(),
-    }
 }
 
 /// Base refs of a repository: local and remote `main`, `master`, `develop`.
@@ -84,7 +74,8 @@ pub fn state(work_tree: &Path) -> Option<WorktreeState> {
     let mut ignored = Vec::new();
     for line in status.lines().filter(|l| !l.trim().is_empty()) {
         match line.strip_prefix("!! ") {
-            Some(path) => ignored.push(top_level(path)),
+            // As git names it: a whole ignored folder is one entry ("src-tauri/target/").
+            Some(path) => ignored.push(path.trim_matches('"').to_string()),
             None => dirty += 1,
         }
     }
@@ -343,6 +334,19 @@ mod tests {
         let s = state(&wt).unwrap();
         assert_eq!(s.dirty, 2);
         assert_eq!(s.ignored, vec![".env", "target/"]);
+    }
+
+    #[test]
+    fn ignored_folder_inside_a_tracked_one_keeps_its_path() {
+        let (_tmp, main) = repo();
+        fs::create_dir(main.join("app")).unwrap();
+        commit(&main, "app/code.rs", "x\n");
+        commit(&main, ".gitignore", "app/target/\n");
+        let wt = add_wt(&main, "wt", "feat/x");
+        fs::create_dir(wt.join("app/target")).unwrap();
+        fs::write(wt.join("app/target/a"), "x").unwrap();
+        // Not "app/": the tracked folder itself stays in git.
+        assert_eq!(state(&wt).unwrap().ignored, vec!["app/target/"]);
     }
 
     #[test]

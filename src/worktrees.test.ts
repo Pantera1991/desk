@@ -113,6 +113,12 @@ describe("worktrees", () => {
     expect(removeQuestion([item("a", st())], "desk").warning).toBeUndefined();
   });
 
+  it("warning names at most 6 ignored entries and counts the rest", () => {
+    const ignored = ["a/", "b/", "c/", "d/", "e/", "f/", "g/", "h/"];
+    const q = removeQuestion([item("a", st({ ignored }))], "desk");
+    expect(q.warning?.endsWith("a/, b/, c/, d/, e/, f/ … (+2)")).toBe(true);
+  });
+
   it("cancel removes nothing", async () => {
     const o = io(false);
     expect(await removeWorktrees([item("a", st())], "desk", o)).toEqual([]);

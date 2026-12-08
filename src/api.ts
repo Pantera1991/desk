@@ -24,7 +24,7 @@ export interface WorktreeState {
   ahead: number;
   /** The base it is merged into, else the closest one ("upstream/main"). */
   base: string | null;
-  /** Ignored files and folders at its top ("target/", ".env"). */
+  /** Ignored files and folders, as git names them ("src-tauri/target/", ".env"). */
   ignored: string[];
 }
 
