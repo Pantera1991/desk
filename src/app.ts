@@ -39,6 +39,7 @@ import { DEFAULT_HOTKEY, hotkeyLabel } from "./hotkey";
 import { repoName } from "./github";
 import { Settings, type SettingsContext } from "./settings";
 import { applyTheme, terminalTheme, themeById } from "./themes";
+import { advance, pressing, see, tick, timeHtml, type Shown } from "./tile-state";
 import {
   DEFAULT_FONT_SIZE,
   displayState,
@@ -47,6 +48,7 @@ import {
   setTerminalTheme,
   Tile,
   type TileAction,
+  type TileState,
 } from "./tile";
 import { backgroundBox, choiceBox, confirmBox, newProjectBox, pickBox, toast, toggleNoticeHistory, type BackgroundRow } from "./ui";
 import { bellHtml, notices } from "./notices";
@@ -102,6 +104,8 @@ export class App {
   private tiles = new Map<string, Tile>(); // by session key (see sessions.ts)
   private hook = new Map<string, SessionState>(); // by tmux slug
   private nameTopics = new NameTopics();
+  /** What each session's tile says of its state, by tmux slug (tile-state.ts). */
+  private shown = new Map<string, Shown>();
   private running = new Set<string>(); // session keys with a tmux session
   private agents: AgentInfo[] = [];
   private projectCache: Promise<Project[]> | null = null;
@@ -605,7 +609,11 @@ export class App {
     this.layoutPath = boot.layoutPath;
     this.projectsDir = boot.projectsDir;
     this.chatPath = await api.chatDir().catch(() => "");
-    for (const s of boot.states) this.hook.set(s.slug, s);
+    for (const s of boot.states) {
+      this.hook.set(s.slug, s);
+      // Finished before desk started: nothing new to point at.
+      this.shown.set(s.slug, advance(undefined, s, true));
+    }
     for (const s of boot.sessions) this.running.add(keyOf(s));
     this.tmuxMissing = boot.tmuxMissing;
     setSearchInTmux(boot.persistent);
@@ -732,6 +740,12 @@ export class App {
     this.save();
     void this.poll();
     setInterval(() => void this.poll(), POLL_MS);
+    // How long each state has lasted, on tiles and tabs.
+    setInterval(() => tick(document, Date.now() / 1000), 1000);
+    // Back at desk: the tile you return to is looked at.
+    window.addEventListener("focus", () => {
+      if (this.active) this.seeTile(this.active);
+    });
     void this.sidePanel.browserChanged(); // kept current in either mode (switching back shows it)
     // Shortly after start, then every half hour (updates.ts). A look at the
     // clock each minute: a laptop that slept asks as soon as it wakes.
@@ -806,7 +820,10 @@ export class App {
       // A session started anew under a slug used before: the old state names
       // another conversation (a name given now would save that one).
       const stale = this.hook.get(slug);
-      if (fresh && stale && stale.ts < startedAt) this.hook.delete(slug);
+      if (fresh && stale && stale.ts < startedAt) {
+        this.hook.delete(slug);
+        this.shown.delete(slug);
+      }
       if (fresh) this.nameTopics.forget(slug);
       // Open again: no longer kept in the layout on its behalf.
       this.missing = this.missing.filter((m) => m.key !== key);
@@ -1409,6 +1426,7 @@ export class App {
       this.render();
     }
     this.lastIn.set(project, key);
+    this.seeTile(key);
     if (this.active !== key) {
       this.tiles.get(this.active ?? "")?.setActive(false);
       this.active = key;
@@ -1532,7 +1550,7 @@ export class App {
       const tabs = tiles.map((t) => {
         const s = t.summary();
         const other = this.projectOf(t.key) !== shown ? " other" : "";
-        return `<button class="strip-tab state-${t.state}${t.key === this.fullscreen ? " sel" : ""}${other}${dragged(t.key)}" data-key="${escapeHtml(t.key)}" title="${escapeHtml(t.path)}" style="--proj: ${color(this.projectOf(t.key))}"><span class="dot"></span><b>${escapeHtml(s.name)}</b> <span class="dim">${escapeHtml(s.label)}</span>${tabIndex(t)}</button>`;
+        return `<button class="strip-tab state-${t.state}${t.key === this.fullscreen ? " sel" : ""}${other}${dragged(t.key)}" data-key="${escapeHtml(t.key)}" title="${escapeHtml(t.path)}" style="--proj: ${color(this.projectOf(t.key))}">${stateMark()}<b>${escapeHtml(s.name)}</b> <span class="dim">${escapeHtml(s.label)}</span>${stateTime(t)}${tabIndex(t)}</button>`;
       });
       this.strip.innerHTML = `<div class="strip-row">${tabs.join("")}${toggle}</div>`;
       return;
@@ -1545,12 +1563,12 @@ export class App {
     const at = cards.findIndex((c) => c.project === shown);
     const keyTo = (i: number) => (i === at - 1 ? keyText("prevProject") : i === at + 1 ? keyText("nextProject") : "");
     const projects = cards.map(({ project, tiles: mine }, i) => {
-      // The dot tells the most pressing state among the project's sessions.
-      const states = mine.map((t) => t.state as string);
-      const state = states.includes("waiting") ? "waiting" : states.includes("working") ? "working" : "idle";
+      // The mark tells the most pressing state among the project's sessions.
+      const first = pressing(mine)!;
+      const state = first.state;
       const count = mine.length > 1 ? ` <span class="dim">${mine.length}</span>` : "";
       const hint = keyTo(i) ? `<span class="strip-idx">${escapeHtml(keyTo(i))}</span>` : "";
-      return `<button class="strip-tab state-${state}${project === shown ? " sel" : ""}${dragged(project)}" data-project="${escapeHtml(project)}" title="${escapeHtml(project)}" style="--proj: ${color(project)}"><span class="dot"></span><b>${escapeHtml(this.cardName(project))}</b>${count}${hint}</button>`;
+      return `<button class="strip-tab state-${state}${project === shown ? " sel" : ""}${dragged(project)}" data-project="${escapeHtml(project)}" title="${escapeHtml(project)}" style="--proj: ${color(project)}">${stateMark()}<b>${escapeHtml(this.cardName(project))}</b>${count}${stateTime(first)}${hint}</button>`;
     });
     const sessions = (cards.find((c) => c.project === shown)?.tiles ?? []).map((t) => cardTab(t, t.key === this.fullscreen, dragged(t.key)));
     this.strip.innerHTML = `<div class="strip-row">${projects.join("")}${toggle}</div><nav class="card-tabs strip-sessions" style="--proj: ${color(shown)}">${sessions.join("")}</nav>`;
@@ -1988,8 +2006,8 @@ export class App {
         const s = t.summary();
         const lines = t.snapshot().map((l) => `<div class="mini-line">${escapeHtml(l)}</div>`).join("");
         return `<div class="mini state-${t.state}" data-key="${escapeHtml(t.key)}" style="--proj: ${projectColor(this.projectOf(t.key), this.layout.colors)}">
-          <div class="mini-head"><span class="dot"></span><b>${escapeHtml(s.name)}</b> <span class="dim">${escapeHtml(s.label)}</span>${
-            s.state ? ` <span class="mini-state">${escapeHtml(s.state)}</span>` : ""
+          <div class="mini-head">${stateMark()}<b>${escapeHtml(s.name)}</b> <span class="dim">${escapeHtml(s.label)}</span>${
+            s.state ? ` <span class="mini-state">${escapeHtml(s.state)}</span>${timeHtml(t.state, t.since, Date.now() / 1000)}` : ""
           }${t.index > 0 && t.index < 10 ? `<span class="mini-idx">${shortcut(`⌘${t.index}`)}</span>` : ""}</div>${lines}</div>`;
       });
     this.rail.innerHTML = cards.join("");
@@ -2327,7 +2345,7 @@ export class App {
     this.running = new Set(sessions.map((s) => keyOf(s)));
     const branch = new Map(infos.map((i) => [i.path, i.branch]));
     for (const tile of this.tiles.values()) {
-      tile.update({ branch: branch.get(tile.path) ?? null, state: displayState(this.hook.get(tile.slug)?.state) });
+      tile.update({ branch: branch.get(tile.path) ?? null, ...this.stateOf(tile.slug) });
     }
     if (Date.now() - this.usageAt >= USAGE_MS) await this.refreshUsage();
     this.renderCards();
@@ -2345,8 +2363,11 @@ export class App {
     const before = this.hook.get(s.slug)?.state;
     this.hook.set(s.slug, s);
     const tile = [...this.tiles.values()].find((t) => t.slug === s.slug);
+    // Finishing in the tile you are at is not news; anywhere else it is, until you look.
+    const seen = !tile || (tile.key === this.active && document.hasFocus());
+    this.shown.set(s.slug, advance(this.shown.get(s.slug), s, seen));
     if (!tile) return;
-    tile.update({ state: displayState(s.state) });
+    tile.update(this.stateOf(s.slug));
     this.syncSaved(tile);
     void this.suggestName(tile, s);
     this.renderChrome();
@@ -2398,6 +2419,22 @@ export class App {
     return `<button class="pin${pinned ? " on" : ""}" data-pin title="${t(pinned ? "bottom.pinnedTitle" : "bottom.pinTitle")}" aria-pressed="${pinned}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="${shackle}"/></svg></button>`;
   }
 
+  /** What the tile of session `slug` shows of its state. */
+  private stateOf(slug: string): { state: TileState; since: number; about: string | null } {
+    const shown = this.shown.get(slug);
+    return shown ? { state: shown.state, since: shown.since, about: shown.detail } : { state: "starting", since: 0, about: null };
+  }
+
+  /** The tile is looked at: what its session finished is no longer news. */
+  private seeTile(key: string): void {
+    const tile = this.tiles.get(key);
+    const shown = tile && this.shown.get(tile.slug);
+    if (!tile || shown?.state !== "done") return;
+    this.shown.set(tile.slug, see(shown));
+    tile.update(this.stateOf(tile.slug));
+    this.renderChrome();
+  }
+
   private renderChrome(): void {
     this.renderStrip();
     for (const project of this.tabbed.keys()) this.renderTabs(project);
@@ -2427,7 +2464,7 @@ export class App {
     this.footer.innerHTML =
       `<span class="here" hidden></span><span class="hints">${hints()
         .map(([k, label]) => `<span><kbd>${k}</kbd> ${escapeHtml(label)}</span>`)
-        .join("")}</span><span class="counts"><b>${this.tiles.size}</b> sessions · <span class="c-working">${count("working")} working</span> · <span class="c-waiting">${waiting} waiting</span> · ${count("idle")} idle</span><span class="notice-slot" data-notices-slot>${bellHtml(notices.state())}</span>${this.pinHtml()}`;
+        .join("")}</span><span class="counts"><b>${this.tiles.size}</b> sessions · <span class="c-working">${count("working")} working</span> · <span class="c-waiting">${waiting} waiting</span>${count("done") ? ` · <span class="c-done">${count("done")} done</span>` : ""} · ${count("idle")} idle</span><span class="notice-slot" data-notices-slot>${bellHtml(notices.state())}</span>${this.pinHtml()}`;
     this.renderHere();
     this.usagePopover.refresh();
     // The bar was drawn anew: the panel finds its chip again (or closes).
@@ -2854,6 +2891,16 @@ function laneHint(): string {
   return t("lane.hint", { keys: keysIn("⌘P") });
 }
 
+/** A session's state on its tab: the mark its state class draws. */
+function stateMark(): string {
+  return `<span class="st"></span>`;
+}
+
+/** How long a tab's state has lasted, while it is one to act on or to wait for. */
+function stateTime(t: { state: TileState; since: number }): string {
+  return t.state === "idle" ? "" : timeHtml(t.state, t.since, Date.now() / 1000);
+}
+
 /** A session's ⌘1–9 on its tab, when it has one. */
 function tabIndex(t: Tile): string {
   return t.index > 0 && t.index < 10 ? `<span class="strip-idx">${shortcut(`⌘${t.index}`)}</span>` : "";
@@ -2861,7 +2908,7 @@ function tabIndex(t: Tile): string {
 
 /** A session's tab in a card showing tabs (and in the strip's second row): state, name and ⌘1–9. */
 function cardTab(t: Tile, sel: boolean, extra = ""): string {
-  return `<button class="card-tab state-${t.state}${sel ? " sel" : ""}${extra}" data-key="${escapeHtml(t.key)}" title="${escapeHtml(t.path)}"><span class="dot"></span><span class="card-tab-name">${escapeHtml(t.summary().label)}</span>${tabIndex(t)}</button>`;
+  return `<button class="card-tab state-${t.state}${sel ? " sel" : ""}${extra}" data-key="${escapeHtml(t.key)}" title="${escapeHtml(t.path)}">${stateMark()}<span class="card-tab-name">${escapeHtml(t.summary().label)}</span>${stateTime(t)}${tabIndex(t)}</button>`;
 }
 
 /** Where the pointer is along a row of tabs, counted in tabs (2.5: half way across the third). */

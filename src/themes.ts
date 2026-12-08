@@ -17,7 +17,7 @@ export interface Theme {
   ui?: Partial<Record<UiVar, string>>;
 }
 
-type UiVar = "bg" | "panel" | "line" | "line-hi" | "fg" | "dim" | "accent" | "working" | "waiting" | "idle" | "danger" | "model";
+type UiVar = "bg" | "panel" | "line" | "line-hi" | "fg" | "dim" | "accent" | "working" | "waiting" | "idle" | "done" | "danger" | "model";
 
 export const DEFAULT_THEME = "desk";
 
@@ -261,6 +261,8 @@ export function uiColors(t: Theme): Record<UiVar, string> {
     working: t.ansi[2],
     waiting: t.ansi[3],
     idle: dim,
+    // A session that finished while you were elsewhere.
+    done: t.ansi[6],
     danger: t.ansi[1],
     // A model's own weekly limit (Fable) in the usage popover.
     model: t.ansi[5],

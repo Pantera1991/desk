@@ -22,6 +22,20 @@ Verified 2026-10-25 against Claude Code 2.1.310 (`claude --settings <file> -p ..
 
 `PostToolUse` is there so a tile leaves "waiting" once a permission prompt is answered.
 
+## What the tile shows of a state
+
+The state file holds the last event only, so the page keeps what must outlive one (`tile-state.ts`):
+
+- **Since when.** A state counts from the event that began it; later events in the same state
+  (every `PostToolUse` while working, the `idle_prompt` a minute after `Stop`) do not restart it.
+  At desk's start the last event's time stands in.
+- **Done.** `Stop` after working or waiting, in a tile nobody is looking at (not the active one,
+  or desk is not in front), shows as "done" until the tile is looked at; then it is idle.
+- **What it is about** (`detail`, one line): the tool and its input from `PostToolUse` and
+  `PermissionRequest` (`tool_name`, and the first of `command`, `file_path`, `pattern`, `url`,
+  `query`, `description`, `prompt` in `tool_input`), the first line of `last_assistant_message`
+  from `Stop`, else the notification's `message` while waiting.
+
 ## Name suggestions
 
 `UserPromptSubmit` carries the typed text as `prompt`, and every event the conversation's
