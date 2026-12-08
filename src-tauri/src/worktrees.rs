@@ -149,6 +149,64 @@ pub fn states(paths: &[PathBuf]) -> Vec<Option<WorktreeState>> {
     out.into_inner().unwrap()
 }
 
+/// Removes a linked worktree with `git worktree remove`, never forced: git
+/// refuses while it has changed or untracked files. A merged worktree takes
+/// its local branch along, unless that is one of [`PROTECTED`].
+/// `expect_merged`: what the user was told; when it is no longer merged,
+/// nothing is removed.
+pub fn remove(work_tree: &Path, expect_merged: bool) -> Result<(), String> {
+    let main = crate::git::main_repo_of(work_tree).ok_or_else(|| tr!("to nie jest worktree", "not a worktree").to_string())?;
+    let state = state(work_tree)
+        .ok_or_else(|| tr!("nie udało się odczytać stanu worktree", "could not read the worktree's state").to_string())?;
+    if expect_merged && !state.merged {
+        return Err(tr!(
+            "stan się zmienił: worktree nie jest już scalony",
+            "the state changed: the worktree is no longer merged"
+        )
+        .to_string());
+    }
+    let path = work_tree.to_str().ok_or_else(|| tr!("to nie jest worktree", "not a worktree").to_string())?;
+    let limit = Duration::from_secs(30);
+    match git(&main, &["worktree", "remove", path], limit) {
+        Some((0, _, _)) => {}
+        Some((_, _, err)) => return Err(err.trim().to_string()),
+        None => return Err(tr!("git nie odpowiada", "git did not answer").to_string()),
+    }
+    // The worktree is gone; what follows only tidies up.
+    if let Some(branch) = state.branch.as_deref().filter(|b| state.merged && !state.detached && !PROTECTED.contains(b)) {
+        git(&main, &["branch", "-D", "--", branch], READ);
+    }
+    git(&main, &["worktree", "prune"], READ);
+    Ok(())
+}
+
+/// Bytes of the files under `path`, links not followed; `None` when it is
+/// not a folder or the count ran past `limit`.
+pub fn dir_size(path: &Path, limit: Duration) -> Option<u64> {
+    if !std::fs::symlink_metadata(path).ok()?.is_dir() {
+        return None;
+    }
+    let deadline = std::time::Instant::now() + limit;
+    let mut total = 0u64;
+    let mut dirs = vec![path.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        if std::time::Instant::now() > deadline {
+            return None;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            // DirEntry::metadata does not follow a link.
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                dirs.push(entry.path());
+            } else if meta.is_file() {
+                total += meta.len();
+            }
+        }
+    }
+    Some(total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,5 +369,146 @@ mod tests {
         assert_eq!(got[0].as_ref().unwrap().branch.as_deref(), Some("feat/b"));
         assert_eq!(got[1], None);
         assert_eq!(got[2].as_ref().unwrap().branch.as_deref(), Some("feat/a"));
+    }
+
+    fn has_branch(main: &Path, branch: &str) -> bool {
+        !git(main, &["branch", "--list", branch]).trim().is_empty()
+    }
+
+    /// A worktree on feat/x whose one commit is merged into main.
+    fn merged_wt(main: &Path, name: &str) -> PathBuf {
+        let wt = add_wt(main, name, "feat/x");
+        commit(&wt, "b.txt", "b\n");
+        git(main, &["merge", "-q", "--no-ff", "-m", "merge", "feat/x"]);
+        wt
+    }
+
+    #[test]
+    fn removes_merged_worktree_and_its_branch() {
+        let (_tmp, main) = repo();
+        let wt = merged_wt(&main, "wt");
+        assert_eq!(remove(&wt, true), Ok(()));
+        assert!(!wt.exists());
+        assert!(!has_branch(&main, "feat/x"));
+    }
+
+    #[test]
+    fn unmerged_keeps_the_branch() {
+        let (_tmp, main) = repo();
+        let wt = add_wt(&main, "wt", "feat/x");
+        commit(&wt, "b.txt", "b\n");
+        assert_eq!(remove(&wt, false), Ok(()));
+        assert!(!wt.exists());
+        assert!(has_branch(&main, "feat/x"));
+    }
+
+    #[test]
+    fn expect_merged_refuses_unmerged() {
+        let (_tmp, main) = repo();
+        let wt = add_wt(&main, "wt", "feat/x");
+        commit(&wt, "b.txt", "b\n");
+        assert!(remove(&wt, true).is_err());
+        assert!(wt.exists());
+        assert!(has_branch(&main, "feat/x"));
+    }
+
+    #[test]
+    fn refuses_dirty_worktree() {
+        let (_tmp, main) = repo();
+        let wt = merged_wt(&main, "wt");
+        fs::write(wt.join("new.txt"), "x").unwrap();
+        assert!(remove(&wt, true).is_err());
+        assert!(wt.join("new.txt").exists());
+        fs::remove_file(wt.join("new.txt")).unwrap();
+        fs::write(wt.join("a.txt"), "changed\n").unwrap();
+        assert!(remove(&wt, true).is_err());
+        assert_eq!(fs::read_to_string(wt.join("a.txt")).unwrap(), "changed\n");
+        assert!(has_branch(&main, "feat/x"));
+    }
+
+    #[test]
+    fn ignored_files_do_not_block() {
+        let (_tmp, main) = repo();
+        commit(&main, ".gitignore", ".env\n");
+        let wt = merged_wt(&main, "wt");
+        fs::write(wt.join(".env"), "x").unwrap();
+        assert_eq!(remove(&wt, true), Ok(()));
+        assert!(!wt.exists());
+    }
+
+    #[test]
+    fn refuses_main_repo_and_plain_folder() {
+        let (tmp, main) = repo();
+        assert!(remove(&main, false).is_err());
+        assert!(remove(tmp.path(), false).is_err());
+        assert!(main.join("a.txt").exists());
+        assert!(tmp.path().exists());
+    }
+
+    #[test]
+    fn keeps_protected_branch() {
+        let (_tmp, main) = repo();
+        let wt = add_wt(&main, "wt", "develop");
+        commit(&wt, "b.txt", "b\n");
+        git(&main, &["merge", "-q", "--no-ff", "-m", "merge", "develop"]);
+        assert!(state(&wt).unwrap().merged);
+        assert_eq!(remove(&wt, true), Ok(()));
+        assert!(!wt.exists());
+        assert!(has_branch(&main, "develop"));
+    }
+
+    #[test]
+    fn path_with_space_and_unicode() {
+        let (_tmp, main) = repo();
+        let wt = merged_wt(&main, "wt zażółć");
+        assert!(state(&wt).unwrap().merged);
+        assert_eq!(remove(&wt, true), Ok(()));
+        assert!(!wt.exists());
+    }
+
+    #[test]
+    fn missing_folder_is_an_error_not_a_panic() {
+        let (_tmp, main) = repo();
+        let wt = add_wt(&main, "wt", "feat/x");
+        fs::remove_dir_all(&wt).unwrap();
+        assert!(remove(&wt, false).is_err());
+    }
+
+    #[test]
+    fn prunes_stale_entries() {
+        let (_tmp, main) = repo();
+        let a = add_wt(&main, "a", "feat/a");
+        let b = add_wt(&main, "b", "feat/b");
+        fs::remove_dir_all(&b).unwrap();
+        assert_eq!(remove(&a, false), Ok(()));
+        assert_eq!(git(&main, &["worktree", "list"]).lines().count(), 1);
+    }
+
+    #[test]
+    fn dir_size_sums_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("a/b")).unwrap();
+        fs::write(tmp.path().join("one"), "123").unwrap();
+        fs::write(tmp.path().join("a/b/two"), "12345").unwrap();
+        assert_eq!(dir_size(tmp.path(), Duration::from_secs(5)), Some(8));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dir_size_skips_symlinks() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir(tmp.path().join("a")).unwrap();
+        fs::write(tmp.path().join("a/one"), "123").unwrap();
+        std::os::unix::fs::symlink(tmp.path(), tmp.path().join("a/up")).unwrap();
+        std::os::unix::fs::symlink(tmp.path().join("a/one"), tmp.path().join("link")).unwrap();
+        assert_eq!(dir_size(tmp.path(), Duration::from_secs(5)), Some(3));
+    }
+
+    #[test]
+    fn dir_size_of_a_file_is_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("one"), "123").unwrap();
+        assert_eq!(dir_size(&tmp.path().join("one"), Duration::from_secs(5)), None);
+        assert_eq!(dir_size(&tmp.path().join("missing"), Duration::from_secs(5)), None);
     }
 }
