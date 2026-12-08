@@ -128,7 +128,7 @@ function singleMessage(item: RemoveItem): string {
   if (!s || s.base === null) return t("palette.wtRemoveUnknown", vars);
   const branch = s.branch ?? "";
   if (s.merged) {
-    const goes = !s.detached && branch !== "" && !PROTECTED.includes(branch);
+    const goes = s.contained && !s.detached && branch !== "" && !PROTECTED.includes(branch);
     return t(goes ? "palette.wtRemoveMerged" : "palette.wtRemoveMergedNoBranch", { ...vars, branch, base: s.base });
   }
   return t(s.detached ? "palette.wtRemoveDetached" : "palette.wtRemoveUnmerged", { ...vars, branch, base: s.base, n: s.ahead });

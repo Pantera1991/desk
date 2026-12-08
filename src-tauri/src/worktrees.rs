@@ -18,8 +18,11 @@ pub struct WorktreeState {
     pub detached: bool,
     /// Changed or untracked paths; ignored ones are not counted.
     pub dirty: usize,
-    /// Every commit of HEAD is in a base branch, as it is or as the same change.
+    /// Every commit of HEAD is in a base branch, as it is or as the same change
+    /// under another commit.
     pub merged: bool,
+    /// HEAD itself is in a base branch: its branch can go without losing a commit.
+    pub contained: bool,
     /// Commits of HEAD outside `base`.
     pub ahead: usize,
     /// The base it is merged into, else the closest one ("upstream/main").
@@ -83,28 +86,45 @@ pub fn state(work_tree: &Path) -> Option<WorktreeState> {
     ignored.dedup();
 
     let own = (!detached).then(|| branch.as_ref().map(|b| format!("refs/heads/{b}"))).flatten();
-    let mut merged_into = None;
-    let mut closest: Option<(usize, String)> = None;
-    for base in bases(work_tree).into_iter().filter(|b| Some(b) != own.as_ref()) {
-        let short = base
-            .strip_prefix("refs/heads/")
+    let bases: Vec<String> = bases(work_tree).into_iter().filter(|b| Some(b) != own.as_ref()).collect();
+    let short = |base: &str| {
+        base.strip_prefix("refs/heads/")
             .or_else(|| base.strip_prefix("refs/remotes/"))
-            .unwrap_or(&base)
-            .to_string();
-        let ancestor = git(work_tree, &["merge-base", "--is-ancestor", "HEAD", &base], READ)?.0 == 0;
-        // The same changes under other commits (a rebase, a cherry-pick).
-        let same = ancestor
-            || read(work_tree, &["cherry", &base, "HEAD"]).is_some_and(|out| !out.lines().any(|l| l.starts_with('+')));
-        if same {
-            merged_into = Some(short);
+            .unwrap_or(base)
+            .to_string()
+    };
+    // HEAD itself in a base: nothing of it can be lost.
+    let mut contained_in = None;
+    for base in &bases {
+        if git(work_tree, &["merge-base", "--is-ancestor", "HEAD", base], READ)?.0 == 0 {
+            contained_in = Some(short(base));
             break;
         }
-        let range = format!("{base}..HEAD");
-        let ahead = read(work_tree, &["rev-list", "--count", &range])?.trim().parse().ok()?;
-        if closest.as_ref().is_none_or(|(n, _)| ahead < *n) {
-            closest = Some((ahead, short));
+    }
+    // Else the same changes under other commits (a rebase, a cherry-pick).
+    // `git cherry` does not list merge commits, so work put into one would
+    // go unseen: a branch with a merge of its own is never taken as merged.
+    let mut same_in = None;
+    let mut closest: Option<(usize, String)> = None;
+    if contained_in.is_none() {
+        for base in &bases {
+            let range = format!("{base}..HEAD");
+            let count = |args: &[&str]| read(work_tree, args)?.trim().parse::<usize>().ok();
+            let merges = count(&["rev-list", "--count", "--merges", &range])?;
+            let picked = merges == 0
+                && read(work_tree, &["cherry", base, "HEAD"]).is_some_and(|out| !out.lines().any(|l| l.starts_with('+')));
+            if picked {
+                same_in = Some(short(base));
+                break;
+            }
+            let ahead = count(&["rev-list", "--count", &range])?;
+            if closest.as_ref().is_none_or(|(n, _)| ahead < *n) {
+                closest = Some((ahead, short(base)));
+            }
         }
     }
+    let contained = contained_in.is_some();
+    let merged_into = contained_in.or(same_in);
     let merged = merged_into.is_some();
     let (ahead, base) = match (merged_into, closest) {
         (Some(base), _) => (0, Some(base)),
@@ -117,6 +137,7 @@ pub fn state(work_tree: &Path) -> Option<WorktreeState> {
         detached,
         dirty,
         merged,
+        contained,
         ahead,
         base,
         ignored,
@@ -141,14 +162,17 @@ pub fn states(paths: &[PathBuf]) -> Vec<Option<WorktreeState>> {
 }
 
 /// Removes a linked worktree with `git worktree remove`, never forced: git
-/// refuses while it has changed or untracked files. A merged worktree takes
-/// its local branch along, unless that is one of [`PROTECTED`].
-/// `expect_merged`: what the user was told; when it is no longer merged,
-/// nothing is removed.
+/// refuses while it has changed or untracked files.
+/// `expect_merged`: the user was told it is merged. When it no longer is,
+/// nothing is removed; when it is and HEAD itself is in a base branch, its
+/// local branch goes along, unless that is one of [`PROTECTED`].
 pub fn remove(work_tree: &Path, expect_merged: bool) -> Result<(), String> {
     let main = crate::git::main_repo_of(work_tree).ok_or_else(|| tr!("to nie jest worktree", "not a worktree").to_string())?;
-    let state = state(work_tree)
-        .ok_or_else(|| tr!("nie udało się odczytać stanu worktree", "could not read the worktree's state").to_string())?;
+    let unreadable = || tr!("nie udało się odczytać stanu worktree", "could not read the worktree's state").to_string();
+    // The commit the checks below are about; read first, so a commit made
+    // after them leaves the branch pointing elsewhere and it is kept.
+    let sha = read(work_tree, &["rev-parse", "--verify", "HEAD"]).ok_or_else(unreadable)?.trim().to_string();
+    let state = state(work_tree).ok_or_else(unreadable)?;
     if expect_merged && !state.merged {
         return Err(tr!(
             "stan się zmienił: worktree nie jest już scalony",
@@ -156,8 +180,8 @@ pub fn remove(work_tree: &Path, expect_merged: bool) -> Result<(), String> {
         )
         .to_string());
     }
-    // Commits of a detached HEAD have no branch to stay on: they must be on some other ref.
-    if state.detached && !state.merged {
+    // Commits of a detached HEAD have no branch to stay on: they must be on some ref.
+    if state.detached && !state.contained {
         let held = read(work_tree, &["for-each-ref", "--contains", "HEAD", "--count=1", "refs/heads", "refs/remotes"]);
         if !held.is_some_and(|out| !out.trim().is_empty()) {
             return Err(tr!(
@@ -168,18 +192,33 @@ pub fn remove(work_tree: &Path, expect_merged: bool) -> Result<(), String> {
         }
     }
     let path = work_tree.to_str().ok_or_else(|| tr!("to nie jest worktree", "not a worktree").to_string())?;
-    let limit = Duration::from_secs(30);
-    match git(&main, &["worktree", "remove", path], limit) {
+    match git(&main, &["worktree", "remove", "--", path], Duration::from_secs(30)) {
         Some((0, _, _)) => {}
         Some((_, _, err)) => return Err(err.trim().to_string()),
         None => return Err(tr!("git nie odpowiada", "git did not answer").to_string()),
     }
-    // The worktree is gone; what follows only tidies up.
-    if let Some(branch) = state.branch.as_deref().filter(|b| state.merged && !state.detached && !PROTECTED.contains(b)) {
-        git(&main, &["branch", "-D", "--", branch], READ);
+    // The worktree is gone. Its branch follows only when the user was told so
+    // (`expect_merged`) and every commit of it is in a base branch as it is.
+    if let Some(branch) = state.branch.as_deref().filter(|b| expect_merged && state.contained && !state.detached && !PROTECTED.contains(b)) {
+        delete_branch_at(&main, branch, &sha);
     }
-    git(&main, &["worktree", "prune"], READ);
     Ok(())
+}
+
+/// Deletes the local branch only while it still points at `sha`, the commit
+/// that was checked: a commit made meanwhile keeps its branch.
+fn delete_branch_at(main: &Path, branch: &str, sha: &str) {
+    let name = format!("refs/heads/{branch}");
+    // Not a branch another worktree is on (update-ref would not refuse it).
+    let in_use = read(main, &["worktree", "list", "--porcelain"]).is_none_or(|out| out.lines().any(|l| l.strip_prefix("branch ") == Some(name.as_str())));
+    if in_use {
+        return;
+    }
+    if git(main, &["update-ref", "-d", &name, sha], READ).is_some_and(|(code, _, _)| code == 0) {
+        // What `git branch -D` would also drop: the branch's upstream settings.
+        let section = format!("branch.{branch}");
+        git(main, &["config", "--remove-section", &section], READ);
+    }
 }
 
 /// Bytes of the files under `path`, links not followed; `None` when it is
@@ -489,14 +528,102 @@ mod tests {
         assert!(remove(&wt, false).is_err());
     }
 
+    /// Another worktree whose folder is away (an unplugged disk) keeps its
+    /// index and HEAD in the main repository: nothing is pruned.
     #[test]
-    fn prunes_stale_entries() {
+    fn leaves_other_worktrees_records_alone() {
         let (_tmp, main) = repo();
         let a = add_wt(&main, "a", "feat/a");
         let b = add_wt(&main, "b", "feat/b");
         fs::remove_dir_all(&b).unwrap();
         assert_eq!(remove(&a, false), Ok(()));
-        assert_eq!(git(&main, &["worktree", "list"]).lines().count(), 1);
+        assert!(main.join(".git/worktrees/b/HEAD").exists());
+        assert!(!main.join(".git/worktrees/a").exists());
+    }
+
+    /// feat/x is merged into main; then main is merged back with extra work
+    /// put into the merge commit itself (`git cherry` does not list merges).
+    fn work_in_a_merge_commit(main: &Path) -> PathBuf {
+        let wt = merged_wt(main, "wt");
+        git(&wt, &["merge", "-q", "--no-commit", "--no-ff", "main"]);
+        fs::write(wt.join("only-here.txt"), "work\n").unwrap();
+        git(&wt, &["add", "-A"]);
+        git(&wt, &["commit", "-q", "-m", "merge main, with more"]);
+        wt
+    }
+
+    #[test]
+    fn work_in_a_merge_commit_is_not_merged() {
+        let (_tmp, main) = repo();
+        let wt = work_in_a_merge_commit(&main);
+        let s = state(&wt).unwrap();
+        assert!(!s.merged);
+        assert!(!s.contained);
+        assert!(remove(&wt, true).is_err());
+        assert!(wt.join("only-here.txt").exists());
+        assert!(has_branch(&main, "feat/x"));
+    }
+
+    #[test]
+    fn same_changes_under_other_commits_keep_the_branch() {
+        let (_tmp, main) = repo();
+        let wt = add_wt(&main, "wt", "feat/x");
+        commit(&wt, "b.txt", "b\n");
+        commit(&main, "c.txt", "c\n");
+        git(&main, &["cherry-pick", "feat/x"]);
+        let s = state(&wt).unwrap();
+        assert!(s.merged);
+        assert!(!s.contained);
+        assert_eq!(remove(&wt, true), Ok(()));
+        assert!(!wt.exists());
+        // Its own commits are in no base: only the folder goes.
+        assert!(has_branch(&main, "feat/x"));
+    }
+
+    #[test]
+    fn contained_is_set_by_a_real_merge() {
+        let (_tmp, main) = repo();
+        let wt = merged_wt(&main, "wt");
+        let s = state(&wt).unwrap();
+        assert!(s.merged && s.contained);
+    }
+
+    /// The page said "the branch stays" (it knew no state, or an old one).
+    #[test]
+    fn branch_stays_when_the_page_did_not_expect_merged() {
+        let (_tmp, main) = repo();
+        let wt = merged_wt(&main, "wt");
+        assert_eq!(remove(&wt, false), Ok(()));
+        assert!(!wt.exists());
+        assert!(has_branch(&main, "feat/x"));
+    }
+
+    #[test]
+    fn detached_with_the_same_changes_elsewhere_is_kept() {
+        let (_tmp, main) = repo();
+        let wt = main.parent().unwrap().join("wt");
+        git(&main, &["worktree", "add", "-q", "--detach", wt.to_str().unwrap()]);
+        commit(&wt, "b.txt", "b\n");
+        let sha = git(&wt, &["rev-parse", "HEAD"]);
+        commit(&main, "c.txt", "c\n");
+        git(&main, &["cherry-pick", sha.trim()]);
+        assert!(state(&wt).unwrap().merged);
+        assert!(remove(&wt, true).is_err());
+        assert!(wt.exists());
+    }
+
+    #[test]
+    fn a_branch_that_moved_is_not_deleted() {
+        let (_tmp, main) = repo();
+        git(&main, &["branch", "feat/y"]);
+        let old = git(&main, &["rev-parse", "feat/y"]).trim().to_string();
+        commit(&main, "c.txt", "c\n");
+        git(&main, &["branch", "-f", "feat/y", "HEAD"]);
+        delete_branch_at(&main, "feat/y", &old);
+        assert!(has_branch(&main, "feat/y"));
+        let now = git(&main, &["rev-parse", "feat/y"]).trim().to_string();
+        delete_branch_at(&main, "feat/y", &now);
+        assert!(!has_branch(&main, "feat/y"));
     }
 
     #[test]

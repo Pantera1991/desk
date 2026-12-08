@@ -101,7 +101,7 @@ export const en: Messages = {
   "palette.wtFold": "merged worktrees: {n}",
   "palette.wtRemoveOk": "Remove",
   "palette.wtRemoveMerged": "Remove the worktree {name}{size}? The branch {branch} is fully in {base} and will be deleted too.",
-  "palette.wtRemoveMergedNoBranch": "Remove the worktree {name}{size}? Its commits are fully in {base}.",
+  "palette.wtRemoveMergedNoBranch": "Remove the worktree {name}{size}? Its changes are fully in {base}. Only the folder goes.",
   "palette.wtRemoveUnmerged": "Remove the worktree {name}{size}? The branch {branch} has commits outside {base}: {n}. The branch stays, only the folder goes.",
   "palette.wtRemoveDetached": "Remove the worktree {name}{size}? It is on no branch and has commits outside {base}: {n}. It goes only if those commits are on another branch.",
   "palette.wtRemoveUnknown": "Remove the worktree {name}{size}? Could not check whether it is merged. The branch stays, only the folder goes.",

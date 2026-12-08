@@ -100,7 +100,7 @@ export const pl = {
   "palette.wtFold": "scalone worktree: {n}",
   "palette.wtRemoveOk": "Usuń",
   "palette.wtRemoveMerged": "Usunąć worktree {name}{size}? Gałąź {branch} jest w całości w {base} i też zostanie usunięta.",
-  "palette.wtRemoveMergedNoBranch": "Usunąć worktree {name}{size}? Jego commity są w całości w {base}.",
+  "palette.wtRemoveMergedNoBranch": "Usunąć worktree {name}{size}? Jego zmiany są w całości w {base}. Znika tylko folder.",
   "palette.wtRemoveUnmerged": "Usunąć worktree {name}{size}? Gałąź {branch} ma commity poza {base}: {n}. Gałąź zostaje, znika tylko folder.",
   "palette.wtRemoveDetached": "Usunąć worktree {name}{size}? Nie jest na żadnej gałęzi i ma commity poza {base}: {n}. Zniknie tylko wtedy, gdy te commity są na innej gałęzi.",
   "palette.wtRemoveUnknown": "Usunąć worktree {name}{size}? Nie udało się sprawdzić, czy jest scalony. Gałąź zostaje, znika tylko folder.",

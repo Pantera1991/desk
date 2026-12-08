@@ -111,10 +111,17 @@ Rust: `worktree_remove(path, expect_merged: bool) -> Result<(), String>`:
    (w grupie: pominięty i wymieniony w podsumowaniu), lista odświeża się.
 3. `git worktree remove <path>` z repo głównego, bez `--force`: git sam odmawia przy
    zmienionych albo nieśledzonych plikach; komunikat gita idzie do toastu.
-4. Gdy worktree był scalony i miał gałąź inną niż `main`/`master`/`develop`, nieużywaną
-   przez inny worktree: `git branch -D <gałąź>` (scalenie sprawdzone w kroku 2; `-d` nie
-   wystarcza przy bazie na innym remote). Niescalony albo detached: gałęzi nie ruszamy.
-5. `git worktree prune` w repo głównym (czyści wpisy po katalogach, których już nie ma).
+4. Gałąź znika razem z worktree tylko wtedy, gdy użytkownik był o tym uprzedzony
+   (`expect_merged`), HEAD jest przodkiem bazy (same „te same zmiany” z `git cherry` nie
+   wystarczą), gałąź nie jest `main`/`master`/`develop`, nie używa jej inny worktree
+   i nadal wskazuje sprawdzony commit (`git update-ref -d <ref> <sha>`). W każdym innym
+   przypadku gałęzi nie ruszamy.
+5. Bez `git worktree prune`: usunąłby dane worktree, których folder jest chwilowo
+   niedostępny (odmontowany dysk). `git worktree remove` sam czyści wpis usuwanego.
+
+Poprawki po recenzji kodu: `git cherry` pomija commity merge, więc gałąź z własnym commitem
+merge poza bazą nigdy nie jest „scalona”; worktree z odłączonym HEAD, którego commity nie
+są na żadnej gałęzi ani w bazie, jest nieusuwalny z desk.
 
 Frontend odmawia przed wywołaniem, gdy w worktree jest otwarty kafelek albo działa sesja.
 Po usunięciu: wpisy tej ścieżki znikają z autostartu i kolorów w układzie, lista odświeża

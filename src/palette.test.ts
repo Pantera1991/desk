@@ -58,6 +58,7 @@ const st = (path: string, over: Partial<WorktreeState> = {}): WorktreeState => (
   detached: false,
   dirty: 0,
   merged: true,
+  contained: true,
   ahead: 0,
   base: "main",
   ignored: [],
@@ -224,6 +225,20 @@ describe("palette worktrees", () => {
     rows = shown();
     expect(rows[2]).toMatch(/^> ▸/);
     expect(rows.some((r) => r.includes("m1"))).toBe(false);
+  });
+
+  it("a click on the group row selects it, so the next key acts on the group", async () => {
+    const w = world();
+    w.running.add(REPO.path);
+    choiceBox.mockResolvedValue(null);
+    await opened(w);
+    list.fire("click", { target: { closest: () => ({ dataset: { i: "2" } }) } });
+    expect(shown()[2]).toMatch(/^> ▾/);
+    key("Backspace", true);
+    await settle();
+    // Not the main repo's session, which was selected before the click.
+    expect(w.killed).toEqual([]);
+    expect(choiceBox).toHaveBeenCalledTimes(1);
   });
 
   it("⌘⌫ on a running session kills it and removes nothing", async () => {

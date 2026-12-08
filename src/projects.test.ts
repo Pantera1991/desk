@@ -58,6 +58,7 @@ describe("folding merged worktrees", () => {
     detached: false,
     dirty: 0,
     merged: true,
+    contained: true,
     ahead: 0,
     base: "main",
     ignored: [],

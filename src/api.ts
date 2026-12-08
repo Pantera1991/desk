@@ -20,6 +20,8 @@ export interface WorktreeState {
   dirty: number;
   /** Every commit is already in a base branch (main, master, develop). */
   merged: boolean;
+  /** Its commits themselves are in a base branch (not only the same changes): the branch can go with it. */
+  contained: boolean;
   /** Commits outside `base`. */
   ahead: number;
   /** The base it is merged into, else the closest one ("upstream/main"). */

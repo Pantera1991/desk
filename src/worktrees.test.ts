@@ -10,6 +10,7 @@ const st = (over: Partial<WorktreeState> = {}): WorktreeState => ({
   detached: false,
   dirty: 0,
   merged: true,
+  contained: true,
   ahead: 0,
   base: "upstream/main",
   ignored: [],
@@ -75,6 +76,12 @@ describe("worktrees", () => {
   it("question for a merged detached worktree does not promise a branch removal", () => {
     expect(removeQuestion([item("x", st({ detached: true, branch: "7da6c2f" }))], "desk").message).not.toContain("też zostanie usunięta");
     expect(removeQuestion([item("x", st({ branch: "develop" }))], "desk").message).not.toContain("też zostanie usunięta");
+  });
+
+  it("question for the same changes under other commits does not promise a branch removal", () => {
+    const q = removeQuestion([item("x", st({ contained: false }))], "desk");
+    expect(q.message).not.toContain("też zostanie usunięta");
+    expect(q.message).toContain("upstream/main");
   });
 
   it("question for an unmerged worktree says the branch stays", () => {
