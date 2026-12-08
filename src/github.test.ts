@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { GithubRepo, GithubStatus } from "./api";
-import { GITHUB_IDLE, githubHtml, matchRepos, repoName, repoOwners, type GithubView } from "./github";
+import { GITHUB_IDLE, exactRepo, githubHtml, matchRepos, repoName, repoOwners, type GithubView } from "./github";
 import { setLanguage } from "./i18n";
 
 const repo = (fullName: string): GithubRepo => ({ fullName, description: null, private: false });
@@ -28,6 +28,22 @@ describe("matchRepos", () => {
 describe("repoName", () => {
   it("drops the owner", () => {
     expect(repoName(repo("knehrybecki/desk"))).toBe("desk");
+  });
+});
+
+describe("exactRepo", () => {
+  const repos = ["acme/desk-site", "me/desk", "knehrybecki/desk"].map(repo);
+
+  it("finds the repo called exactly that, whoever owns it, ignoring case and spaces", () => {
+    expect(exactRepo(repos, "desk")).toBe(1);
+    expect(exactRepo(repos, "  DESK-Site ")).toBe(0);
+  });
+
+  it("does not take a part of a name, the owner, or nothing", () => {
+    expect(exactRepo(repos, "des")).toBe(-1);
+    expect(exactRepo(repos, "acme")).toBe(-1);
+    expect(exactRepo(repos, "me/desk")).toBe(-1);
+    expect(exactRepo(repos, " ")).toBe(-1);
   });
 });
 

@@ -1,7 +1,7 @@
 // Small UI helpers: confirm dialog and toasts (window.confirm is not available in the webview).
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { GithubRepo } from "./api";
-import { matchRepos, repoName } from "./github";
+import { exactRepo, matchRepos, repoName } from "./github";
 import { t } from "./i18n";
 import { historyHtml, noticeHtml, notices, type NoticeOptions, type NoticeTopic } from "./notices";
 import { escapeHtml } from "./tile";
@@ -389,6 +389,10 @@ export function newProjectBox(
     let error = "";
     let shown: GithubRepo[] = [];
     let sel = -1;
+    /** The arrows (or ✕) moved the pick: no repo is picked for you any more. */
+    let moved = false;
+    /** Enter came before the repos: it is answered when they come. */
+    let enterWaits = false;
     let chosen: GithubRepo | null = null;
     const draw = () => {
       chosenLine.hidden = !chosen;
@@ -396,7 +400,9 @@ export function newProjectBox(
       $("repo").textContent = chosen?.fullName ?? "";
       $("ok").textContent = chosen ? t("newProject.cloneOpen") : t("newProject.create");
       shown = chosen || !repos ? [] : matchRepos(repos, name.value);
-      sel = Math.min(sel, shown.length - 1);
+      // A repo called exactly what you typed is picked until you move: Enter
+      // takes it (a second Enter clones), ↑ leaves it for an empty folder.
+      sel = moved ? Math.min(sel, shown.length - 1) : exactRepo(shown, name.value);
       const status =
         chosen || !name.value.trim()
           ? ""
@@ -420,6 +426,7 @@ export function newProjectBox(
     const choose = (repo: GithubRepo | null) => {
       chosen = repo;
       sel = -1;
+      moved = true;
       if (repo) name.value = repoName(repo);
       draw();
       name.focus();
@@ -428,17 +435,21 @@ export function newProjectBox(
       (r) => {
         repos = r;
         draw();
+        if (enterWaits) enter();
       },
       (err) => {
         error = String(err);
         draw();
+        if (enterWaits) enter();
       },
     );
     name.addEventListener("input", () => {
       sel = -1;
+      moved = false;
       draw();
     });
     const done = (ok: boolean) => {
+      enterWaits = false;
       window.removeEventListener("keydown", onKey, true);
       overlay.remove();
       resolve(
@@ -447,20 +458,33 @@ export function newProjectBox(
           : null,
       );
     };
+    // A picked repo is chosen (the next Enter clones it); otherwise the project is made.
+    const enter = () => {
+      enterWaits = false;
+      if (sel >= 0 && shown[sel]) choose(shown[sel]!);
+      else done(true);
+    };
+    // Enter and the ↵ button. The repos are still coming: a repo of this name
+    // may be among them, so the answer waits for them.
+    const confirm = () => {
+      if (!repos && !error && !chosen && name.value.trim()) enterWaits = true;
+      else enter();
+    };
     const onKey = (e: KeyboardEvent) => {
       const move = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
       if (move && shown.length && document.activeElement === name) {
         e.preventDefault();
+        moved = true;
         sel = sel + move < -1 ? shown.length - 1 : sel + move >= shown.length ? -1 : sel + move;
         draw();
-      } else if (e.key === "Enter" && sel >= 0 && shown[sel]) {
+      } else if (e.key === "Enter") {
         e.preventDefault();
         e.stopPropagation();
-        choose(shown[sel]!);
-      } else if (e.key === "Escape" || e.key === "Enter") {
+        confirm();
+      } else if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        done(e.key === "Enter");
+        done(false);
       }
     };
     overlay.addEventListener("click", async (e) => {
@@ -471,7 +495,8 @@ export function newProjectBox(
       else if (btn?.dataset.k === "pick") {
         const picked = await pickFolder();
         if (picked) parent.value = picked;
-      } else if (btn?.dataset.v !== undefined) done(btn.dataset.v === "1");
+      } else if (btn?.dataset.v === "1") confirm();
+      else if (btn?.dataset.v !== undefined) done(false);
       else if (e.target === overlay) done(false);
     });
     window.addEventListener("keydown", onKey, true);

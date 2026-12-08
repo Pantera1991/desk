@@ -322,7 +322,7 @@ export class App {
       kill: (path, agent) => void this.killSession(keyOf({ path, agent, instance: 0 })),
       addFolder: () => void this.addFolder(),
       newProject: (agent, name) => void this.newProject(agent, name),
-      repos: () => this.repos(),
+      repos: (maxAgeMs) => this.repos(maxAgeMs),
       projectsDir: () => this.layout.projectsDir ?? this.projectsDir,
       cloneRepo: (repo, agent) => void this.cloneRepo(repo, agent),
       chat: (agent) => void this.openChat(agent),
@@ -521,10 +521,7 @@ export class App {
         clearTimeout(this.saveTimer);
         return this.persist();
       },
-      githubRepos: (fresh) => {
-        if (fresh) this.githubRepos = null;
-        return this.repos();
-      },
+      githubRepos: (fresh) => this.repos(fresh ? 0 : undefined),
     });
   }
 
@@ -2265,7 +2262,8 @@ export class App {
     let local = new Set<string>();
     void this.projects().then((ps) => (local = new Set(ps.map((p) => p.name.toLowerCase()))));
     const isLocal = (folder: string) => local.has(folder.toLowerCase());
-    const req = await newProjectBox(parent, pick, agent, { name, repos: this.repos(), isLocal });
+    // A list older than a minute is asked for again: the repo may be the one made a moment ago.
+    const req = await newProjectBox(parent, pick, agent, { name, repos: this.repos(60_000), isLocal });
     if (!req) return;
     if (req.repo) toast(t("app.cloning", { repo: req.repo }), { topic: "projects" });
     await this.adoptProject(req.parent, agent, () =>
@@ -2294,10 +2292,15 @@ export class App {
     }
   }
 
-  private repos(): Promise<GithubRepo[]> {
-    if (!this.githubRepos || Date.now() - this.githubRepos.at > 5 * 60_000) {
+  /** GitHub repos to clone, asked for again once older than `maxAgeMs` (one
+   *  question at a time: a list on its way counts as new). */
+  private repos(maxAgeMs = 5 * 60_000): Promise<GithubRepo[]> {
+    if (!this.githubRepos || Date.now() - this.githubRepos.at > maxAgeMs) {
       const list = api.githubRepos();
-      list.catch(() => (this.githubRepos = null)); // try again next time
+      // Try again next time; a newer question already asked stays.
+      list.catch(() => {
+        if (this.githubRepos?.list === list) this.githubRepos = null;
+      });
       this.githubRepos = { at: Date.now(), list };
     }
     return this.githubRepos.list;
