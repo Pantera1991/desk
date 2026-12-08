@@ -119,6 +119,8 @@ export interface Layout {
   treeLeft: boolean;
   /** Ctrl+G in Claude rewrites the prompt with the company LLM (prompt_ai.rs). */
   promptAi: PromptAi;
+  /** A Claude tile suggests a name after the first prompt and a change of topic (name-suggest.ts). */
+  nameSuggestions: boolean;
   /** Claude accounts (accounts.ts); the first one is the default. */
   claudeAccounts: ClaudeAccount[];
   /** The account each Claude session was started with, by session key. */
@@ -339,6 +341,17 @@ export interface SessionState {
   message: string | null;
   /** The Claude Code conversation in the tile. */
   sessionId: string | null;
+  /** What was typed (`UserPromptSubmit` only). */
+  prompt: string | null;
+  /** The conversation's transcript file. */
+  transcript: string | null;
+}
+
+/** A name suggested for a Claude tile (tile_name.rs). */
+export interface NameSuggestion {
+  name: string;
+  /** "claude" (the conversation's title), "llm" or "prompt" (its first words). */
+  source: string;
 }
 
 /** A Claude Code conversation held in a project (⌘S). */
@@ -668,6 +681,8 @@ export const api = {
   setSuperKeys: (on: boolean) => invoke<void>("set_super_keys", { on }),
   /** The prompt pill's "Cofnij": the next Ctrl+G in that session puts the draft back. */
   promptAiUndo: (slug: string) => invoke<void>("prompt_ai_undo", { slug }),
+  suggestTileName: (transcript: string, prompt: string | null, name: string | null, topic: string | null) =>
+    invoke<NameSuggestion | null>("suggest_tile_name", { transcript, prompt, name, topic }),
   listProjects: (extra: string[]) => invoke<Project[]>("list_projects", { extra }),
   listSessions: () => invoke<SessionInfo[]>("list_sessions"),
   /** `resume`: a Claude conversation's id, to pick it up again (⌘S). */

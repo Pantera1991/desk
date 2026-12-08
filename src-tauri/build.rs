@@ -7,6 +7,7 @@ const COMMANDS: &[&str] = &[
     "set_prompt_ai_vpn",
     "set_super_keys",
     "prompt_ai_undo",
+    "suggest_tile_name",
     "open_session",
     "kill_session",
     "pty_attach",

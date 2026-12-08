@@ -412,8 +412,8 @@ pub fn parse_reply(body: &str) -> Result<String, String> {
     Ok(s.to_string())
 }
 
-fn improve(cfg: &PromptAi, text: &str, log: &Path, connect_to: Option<&str>) -> Result<String, String> {
-    let body = request_body(cfg, text).to_string();
+/// Sends a chat request `body` to the server, returns its raw reply.
+fn post(cfg: &PromptAi, body: &str, connect_to: Option<&str>, timeout_secs: u32) -> Result<String, String> {
     let mut curl = Command::new("curl");
     if let Some(c) = connect_to {
         curl.args(["--connect-to", c]);
@@ -423,7 +423,7 @@ fn improve(cfg: &PromptAi, text: &str, log: &Path, connect_to: Option<&str>) -> 
             "-sS",
             "--fail-with-body",
             "--max-time",
-            &TIMEOUT_SECS.to_string(),
+            &timeout_secs.to_string(),
             "--connect-timeout",
             "3",
             "-H",
@@ -447,7 +447,33 @@ fn improve(cfg: &PromptAi, text: &str, log: &Path, connect_to: Option<&str>) -> 
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(format!("serwer LLM nie odpowiada ({})", err.trim()));
     }
-    let reply = String::from_utf8_lossy(&out.stdout);
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// `desk --desk-llm <layout.json> <seconds>`: sends the chat request on stdin
+/// to the server from Options (through the VPN tunnel when it needs one, which
+/// ends with this process) and prints the raw reply. Used for tile name
+/// suggestions (tile_name.rs); exits with 1 on any failure.
+pub fn run_chat(layout_path: &str, timeout_secs: &str) {
+    use std::io::{Read, Write};
+    let layout_path = Path::new(layout_path);
+    let cfg = crate::layout::load(layout_path).prompt_ai;
+    let mut body = String::new();
+    let reply = std::io::stdin()
+        .read_to_string(&mut body)
+        .map_err(|e| e.to_string())
+        .and_then(|_| route(&cfg, layout_path, |_| ()))
+        .and_then(|route| post(&cfg, &body, route.as_deref(), timeout_secs.parse().unwrap_or(20)));
+    match reply {
+        Ok(reply) => {
+            let _ = std::io::stdout().write_all(reply.as_bytes());
+        }
+        Err(_) => std::process::exit(1),
+    }
+}
+
+fn improve(cfg: &PromptAi, text: &str, log: &Path, connect_to: Option<&str>) -> Result<String, String> {
+    let reply = post(cfg, &request_body(cfg, text).to_string(), connect_to, TIMEOUT_SECS)?;
     log_last(log, text, &reply);
     let better = parse_reply(&reply)?;
     if !keeps_content(text, &better) {

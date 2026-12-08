@@ -107,6 +107,8 @@ export class Tile {
   detail: string | null = null;
   /** Name given by hand (✎ or right-click on the title), shown instead of the agent. */
   private customName: string | null = null;
+  /** A name desk suggests (name-suggest.ts), shown after the label until taken or waved off. */
+  private suggested: string | null = null;
   /** The user named the tile; "" clears the name. */
   onRename: (name: string) => void = () => {};
   /** A ⌘R conversation, labelled "rozmowa" instead of the agent. */
@@ -199,6 +201,8 @@ export class Tile {
       if (this.renaming) return;
       const a = (e.target as HTMLElement).closest<HTMLElement>("[data-a]")?.dataset.a;
       if (a === "rename") return this.rename();
+      if (a === "suggest") return this.suggested ? this.onRename(this.suggested) : undefined;
+      if (a === "unsuggest") return this.setSuggestion(null);
       this.onAction(this, (a as TileAction | undefined) ?? "focus");
     });
     this.title.addEventListener("contextmenu", (e) => {
@@ -727,8 +731,11 @@ export class Tile {
     const account = this.account
       ? ` <span class="account" data-a="account" title="${escapeHtml(t("tile.account", { name: this.account.name }))}">${escapeHtml(this.account.name)}</span>`
       : "";
+    const suggestion = this.suggested
+      ? ` <span class="suggest" data-a="suggest" title="${escapeHtml(t("tile.suggestTake"))}">${escapeHtml(this.suggested)}</span><span class="unsuggest" data-a="unsuggest" title="${escapeHtml(t("tile.suggestDrop"))}">×</span>`
+      : "";
     const parts = [
-      label + account,
+      label + suggestion + account,
       this.grouped ? "" : `<b>${escapeHtml(this.name)}</b>`,
       this.branch && !this.grouped
         ? `<span class="branch" data-a="branch" title="${t("common.changeBranch")}">${escapeHtml(this.branch)}</span>`
@@ -744,6 +751,19 @@ export class Tile {
 
   setName(name: string | null): void {
     this.customName = name || null;
+    // Named: the suggestion was taken, or is not wanted.
+    if (this.customName) this.suggested = null;
+    this.render();
+  }
+
+  get suggestion(): string | null {
+    return this.suggested;
+  }
+
+  /** A name to suggest in the header (null: none). */
+  setSuggestion(name: string | null): void {
+    if (name === this.suggested) return;
+    this.suggested = name;
     this.render();
   }
 
@@ -755,7 +775,8 @@ export class Tile {
     input.className = "rename";
     input.spellcheck = false;
     input.placeholder = t("tile.namePlaceholder");
-    input.value = this.customName ?? "";
+    // ✎ on a suggestion starts from it: Enter takes it, typing replaces it.
+    input.value = this.customName ?? this.suggested ?? "";
     // Selecting text in the field must not start fullscreen or a drag.
     for (const type of ["click", "dblclick", "mousedown", "pointerdown"]) input.addEventListener(type, (e) => e.stopPropagation());
     let done = false;

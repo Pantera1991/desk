@@ -36,6 +36,8 @@ export const pl = {
   "tile.chat": "rozmowa",
   "tile.chatN": "rozmowa #{n}",
   "tile.namePlaceholder": "nazwa kafelka, np. logi API",
+  "tile.suggestTake": "Sugerowana nazwa. Kliknij, by nazwać tak kafelek",
+  "tile.suggestDrop": "Odrzuć sugestię",
   // the prompt pill on a Claude tile (prompt-pill.ts)
   "promptPill.offer": "Popraw prompt",
   "promptPill.offerHint": "Model firmowy przepisze to, co wpisujesz",
@@ -562,6 +564,8 @@ export const pl = {
   "settings.notify": "Powiadomienie macOS, gdy sesja czeka na ciebie",
   "settings.tmuxMenu": "Menu tmuxa pod prawym klikiem w terminalu",
   "settings.tmuxMenuHint": "(podział, zamiana, zamknięcie panelu)",
+  "settings.nameSuggestions": "Sugeruj nazwę kafelka Claude",
+  "settings.nameSuggestionsHint": "(po pierwszym prompcie; zmianę tematu rozpoznaje model z „Poprawiania promptu”, gdy jest włączone)",
   "settings.font": "Czcionka terminali",
   "settings.fontHint": "⌘= większa, ⌘- mniejsza, ⌘0 zwykła",
   "settings.browser": "Przeglądarka poza desk",

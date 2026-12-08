@@ -137,7 +137,7 @@ fn first_prompt(path: &Path, cwd: &Path) -> Option<(String, Option<String>)> {
 }
 
 /// A user message's text: a string, or its text parts.
-fn message_text(entry: &serde_json::Value) -> Option<String> {
+pub fn message_text(entry: &serde_json::Value) -> Option<String> {
     match entry.get("message")?.get("content")? {
         serde_json::Value::String(s) => Some(s.clone()),
         serde_json::Value::Array(parts) => {
@@ -153,7 +153,7 @@ fn message_text(entry: &serde_json::Value) -> Option<String> {
 }
 
 /// The newest title near the end of the transcript, `/rename`'s first.
-fn title(path: &Path) -> Option<String> {
+pub fn title(path: &Path) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     let start = len.saturating_sub(TAIL_BYTES);

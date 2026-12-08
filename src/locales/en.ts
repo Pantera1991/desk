@@ -37,6 +37,8 @@ export const en: Messages = {
   "tile.chat": "chat",
   "tile.chatN": "chat #{n}",
   "tile.namePlaceholder": "tile name, e.g. API logs",
+  "tile.suggestTake": "Suggested name. Click to give it to the tile",
+  "tile.suggestDrop": "Dismiss the suggestion",
   // the prompt pill on a Claude tile (prompt-pill.ts)
   "promptPill.offer": "Rewrite prompt",
   "promptPill.offerHint": "The company model rewrites what you typed",
@@ -563,6 +565,8 @@ export const en: Messages = {
   "settings.notify": "macOS notification when a session is waiting for you",
   "settings.tmuxMenu": "tmux menu on right-click in a terminal",
   "settings.tmuxMenuHint": "(split, swap, close a pane)",
+  "settings.nameSuggestions": "Suggest a name for a Claude tile",
+  "settings.nameSuggestionsHint": "(after the first prompt; a change of topic is spotted by the model of “Prompt rewriting”, when it is on)",
   "settings.font": "Terminal font",
   "settings.fontHint": "⌘= bigger, ⌘- smaller, ⌘0 regular",
   "settings.browser": "Browser outside desk",

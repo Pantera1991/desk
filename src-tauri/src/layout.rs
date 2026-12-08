@@ -106,6 +106,9 @@ pub struct Layout {
     pub language: String,
     /// Ctrl+G in Claude rewrites the prompt with the company LLM (prompt_ai.rs).
     pub prompt_ai: PromptAi,
+    /// A Claude tile suggests a name after the first prompt and after one that
+    /// changes the topic (tile_name.rs).
+    pub name_suggestions: bool,
     /// Claude accounts (accounts.rs); the first one is the default. Empty or
     /// one: every session uses Claude Code's default account, as before.
     pub claude_accounts: Vec<crate::accounts::ClaudeAccount>,
@@ -225,6 +228,7 @@ impl Default for Layout {
             tmux_menu: false,
             language: String::new(),
             prompt_ai: PromptAi::default(),
+            name_suggestions: true,
             claude_accounts: Vec::new(),
             tile_accounts: Default::default(),
             project_accounts: Default::default(),
