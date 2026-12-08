@@ -1,5 +1,26 @@
 # Zmiany
 
+## 0.2.17 (2026-12-08)
+
+- **Sprzątanie worktree z palety.** W ⌘P wiersz worktree pokazuje gałąź, liczbę zmian, commity
+  spoza main i rozmiar na dysku. Worktree scalone, czyste i nieużywane od doby są zwinięte pod
+  repo w jeden wiersz z łącznym rozmiarem; ↵ go rozwija. ⌘⌫ na worktree bez sesji usuwa go,
+  a na wierszu grupy usuwa wszystkie scalone, zawsze po potwierdzeniu z listą plików
+  ignorowanych, które znikną razem z folderem. Desk nigdy nie wymusza usunięcia: worktree
+  ze zmienionymi albo nowymi plikami zostaje, a gałąź znika tylko wtedy, gdy jej commity są
+  już w main. Na wierszu z działającą sesją ⌘⌫ nadal zabija sesję.
+- **Kafelek podpowiada swoją nazwę.** Po pierwszym prompcie obok etykiety kafelka Claude
+  pojawia się `✦ nazwa ×`: klik nazywa kafelek, × odrzuca podpowiedź. Gdy w tym samym kafelku
+  zaczyna się inna praca, podpowiedź przychodzi jeszcze raz (przy włączonym „Poprawianiu
+  promptu”). Wyłączysz to w Opcjach: „Sugeruj nazwę kafelka Claude”.
+- **GitHub w Opcjach.** Opcje → Ogólne pokazują wersję gh, konto i liczbę repozytoriów, które
+  podpowie ⌘P. „Połącz z GitHubem” loguje bez terminala: kod trafia do schowka, a strona
+  otwiera się w przeglądarce. „Sprawdź teraz” odświeża też listę w ⌘P.
+- **⌘P klonuje repozytorium zamiast zakładać pusty projekt.** Enter, który niczego nie
+  znajduje, najpierw pyta GitHuba (do 5 s) i klonuje repozytorium o wpisanej nazwie. Lista
+  repozytoriów odświeża się przy otwarciu palety, dokładna nazwa jest domyślnym wierszem,
+  a wiersz wybrany strzałkami zostaje wybrany, gdy lista dojdzie.
+
 ## 0.2.16 (2026-12-07)
 
 - **Na pełnym ekranie każdy projekt liczy od 1.** ⌘1–9 skacze do sesji pokazanego projektu,
