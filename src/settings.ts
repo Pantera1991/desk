@@ -1,6 +1,7 @@
 // ⌘O options: lane count, notifications, which projects start with the app,
 // hand-added folders.
 import { getVersion } from "@tauri-apps/api/app";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { DEFAULT_THEME, THEMES } from "./themes";
 import { TILE_ICON_SCALES, UI_SCALES, tileIconScale, uiScale } from "./ui-scale";
@@ -14,6 +15,9 @@ import {
   type ExternalEditor,
   type FanInfo,
   type FanStep,
+  type GithubLoginCode,
+  type GithubRepo,
+  type GithubStatus,
   type Layout,
   type Project,
   type PromptAi,
@@ -36,6 +40,7 @@ import { search, type SearchItem } from "./settings-search";
 import { escapeHtml } from "./tile";
 import { editorChoice } from "./find-view";
 import { fromRow, programName, toRow, type EditorRow } from "./external-editors";
+import { GITHUB_IDLE, githubHtml, type GithubView } from "./github";
 import { acceleratorFor, DEFAULT_HOTKEY, hotkeyLabel } from "./hotkey";
 import { LANGUAGES, language, t, type Language, type MessageKey } from "./i18n";
 import { bindingLabel, BINDINGS, clashWith, defaultsOf, FIXED, groupLabel, GROUPS, keyText } from "./keys";
@@ -150,6 +155,8 @@ export interface SettingsContext {
   setDockerHosts: (hosts: DockerHost[]) => Promise<void>;
   /** Upload servers changed in Options: saved at once. Never contacts them. */
   setUploadHosts: (hosts: UploadHost[]) => Promise<void>;
+  /** The GitHub repos ⌘P offers; fresh: ask GitHub again instead of the list kept for a few minutes. */
+  githubRepos: (fresh: boolean) => Promise<GithubRepo[]>;
 }
 
 /** The groups of Options, in the sidebar's order. */
@@ -773,8 +780,89 @@ export class Settings {
     document.body.appendChild(this.el);
     this.render();
     this.el.querySelector<HTMLInputElement>('[data-k="search"]')?.focus();
+    // Asked again on each opening (not while a login waits for its code), at most once a minute.
+    if (!this.gh.login && Date.now() - this.ghCheckedAt > 60_000) void this.checkGithub();
     this.projects = await this.ctx.projects();
     this.render();
+  }
+
+  /** What the GitHub section shows; answers update it alone, not the whole page. */
+  private gh: GithubView = { ...GITHUB_IDLE };
+  private ghCheckedAt = 0;
+  /** Bumped by each check, so an older, slower answer is dropped. */
+  private ghRun = 0;
+
+  private setGithub(change: Partial<GithubView>): void {
+    this.gh = { ...this.gh, ...change };
+    const el = this.el?.querySelector<HTMLElement>('[data-k="gh"]');
+    if (el) el.innerHTML = githubHtml(this.gh, PLATFORM);
+  }
+
+  /** Ask gh who it is, then GitHub for the repos (fresh, so ⌘P gets a repo created a minute ago too). */
+  private async checkGithub(): Promise<void> {
+    const run = ++this.ghRun;
+    this.ghCheckedAt = Date.now();
+    this.setGithub({ status: null, repos: null, reposError: null });
+    const status = await api
+      .githubStatus()
+      .catch((e): GithubStatus => ({ version: null, login: null, loggedOut: false, error: String(e) }));
+    if (run !== this.ghRun) return;
+    this.setGithub({ status });
+    if (!status.login) return;
+    try {
+      const repos = await this.ctx.githubRepos(true);
+      if (run === this.ghRun) this.setGithub({ repos });
+    } catch (e) {
+      if (run === this.ghRun) this.setGithub({ reposError: String(e) });
+    }
+  }
+
+  /** gh's browser login: the code goes to the clipboard, GitHub's page opens, and desk waits for gh. */
+  private async loginGithub(): Promise<void> {
+    this.setGithub({ starting: true, loginError: null });
+    let code: GithubLoginCode;
+    try {
+      code = await api.githubLoginStart();
+    } catch (e) {
+      this.setGithub({ starting: false, loginError: String(e) });
+      return;
+    }
+    this.setGithub({ starting: false, login: code });
+    void writeText(code.code).catch(() => {});
+    this.openGithubPage();
+    try {
+      await api.githubLoginWait(code.id);
+    } catch (e) {
+      // Cancelled, or another login took its place: nothing to say.
+      if (this.gh.login?.id === code.id) this.setGithub({ login: null, loginError: String(e) });
+      return;
+    }
+    if (this.gh.login?.id !== code.id) return;
+    this.setGithub({ login: null });
+    await this.checkGithub();
+    const login = this.gh.status?.login;
+    if (login) toast(t("settings.githubConnected", { login }), { kind: "ok" });
+  }
+
+  private openGithubPage(): void {
+    const url = this.gh.login?.url;
+    if (url) void api.openExternal(url, this.ctx.layout().browser).catch((err) => toast(String(err), { kind: "error" }));
+  }
+
+  private cancelGithubLogin(): void {
+    this.setGithub({ login: null });
+    void api.githubLoginCancel();
+  }
+
+  /** One listener on the section: its lines are redrawn without a full render. */
+  private bindGithub(box: HTMLElement): void {
+    box.querySelector<HTMLElement>('[data-k="gh"]')?.addEventListener("click", (e) => {
+      const k = (e.target as HTMLElement).closest<HTMLButtonElement>("button")?.dataset.k;
+      if (k === "gh-check") void this.checkGithub();
+      else if (k === "gh-login") void this.loginGithub();
+      else if (k === "gh-open") this.openGithubPage();
+      else if (k === "gh-cancel") this.cancelGithubLogin();
+    });
   }
 
   /** Check the program first; save it only when it is found, else say why under the field. */
@@ -958,6 +1046,11 @@ export class Settings {
             t("settings.updates"),
             `<div class="line" data-row><span class="dim">desk <span data-k="version"></span> · ${t("settings.updatesHow", { minutes: UPDATE_EVERY_MS / 60_000 })}</span> <button data-k="update">${t("settings.checkNow")}</button></div>
       <div class="line" data-row data-k="update-status">${updateStatusHtml(this.ctx.updates())}</div>`,
+          ) +
+          section(
+            t("settings.github"),
+            `<p class="dim small" data-row>${t("settings.githubAbout")}</p>
+      <div class="gh-status" data-row data-k="gh">${githubHtml(this.gh, PLATFORM)}</div>`,
           ),
       ],
       [
@@ -1340,6 +1433,7 @@ export class Settings {
       b.textContent = t("settings.checkNow");
     });
     this.bindUpdate(box);
+    this.bindGithub(box);
     box.querySelector<HTMLInputElement>('[data-k="font"]')!.addEventListener("change", (e) => {
       const px = Number((e.target as HTMLInputElement).value);
       if (px > 0) this.ctx.setFontSize(px);
