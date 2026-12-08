@@ -88,6 +88,7 @@ export const en: Messages = {
   "palette.kill": "kill session",
   "palette.placeholder": "Project…",
   "palette.newProject": "+ New project…",
+  "palette.githubChecking": "GitHub: checking for “{name}”…",
   "palette.addFolder": "+ Add an existing folder…",
   "palette.chat": "+ Chat: a plain conversation about anything, no project ({keys})",
   "palette.tagOpen": "open",

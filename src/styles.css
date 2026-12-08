@@ -1359,6 +1359,12 @@ html.dragging-card .tile .term {
   color: var(--accent);
 }
 
+/* GitHub still asked: not a row to pick. */
+.palette .row.gh-wait {
+  color: var(--dim);
+  cursor: default;
+}
+
 /* ⌘S: saved conversations on top, under their name */
 .palette.conversations .section {
   padding: calc(6px * var(--ui-scale)) calc(12px * var(--ui-scale)) calc(2px * var(--ui-scale));

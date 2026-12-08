@@ -87,6 +87,7 @@ export const pl = {
   "palette.kill": "zabij sesję",
   "palette.placeholder": "Projekt…",
   "palette.newProject": "+ Nowy projekt…",
+  "palette.githubChecking": "GitHub: sprawdzam, czy ma „{name}”…",
   "palette.addFolder": "+ Dodaj istniejący folder…",
   "palette.chat": "+ Rozmowa: zwykły czat o czymkolwiek, bez projektu ({keys})",
   "palette.tagOpen": "otwarty",

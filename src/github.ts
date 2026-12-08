@@ -25,6 +25,12 @@ export function matchRepos(repos: GithubRepo[], query: string, limit = 6): Githu
     .map(({ r }) => r);
 }
 
+/** Index of the repo called exactly `name` (the part after `owner/`, any case); -1: none. */
+export function exactRepo(repos: GithubRepo[], name: string): number {
+  const n = name.trim().toLowerCase();
+  return n ? repos.findIndex((r) => repoName(r).toLowerCase() === n) : -1;
+}
+
 /** How many repos each owner (account or organization) has, most first. */
 export function repoOwners(repos: GithubRepo[]): { owner: string; count: number }[] {
   const counts = new Map<string, number>();
