@@ -61,6 +61,7 @@ pub mod usage_history;
 pub mod usage_sessions;
 pub mod usage_share;
 pub mod usage_transcripts;
+pub mod worktrees;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
