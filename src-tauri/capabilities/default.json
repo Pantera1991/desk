@@ -27,6 +27,7 @@
     "allow-term-search-end",
     "allow-save-layout",
     "allow-tile-info",
+    "allow-suggest-tile-name",
     "allow-git-branches",
     "allow-project-files",
     "allow-project-dir",

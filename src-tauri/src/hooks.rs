@@ -63,7 +63,14 @@ pub struct SessionState {
     pub message: Option<String>,
     /// The Claude Code conversation in the tile (⌘S shows it as open).
     pub session_id: Option<String>,
+    /// What was typed (`UserPromptSubmit` only), for a name suggestion (tile_name.rs).
+    pub prompt: Option<String>,
+    /// The conversation's transcript, where Claude Code writes its title.
+    pub transcript: Option<String>,
 }
+
+/// How much of a prompt goes to the page: enough to name the job.
+const PROMPT_CHARS: usize = 4000;
 
 #[derive(Deserialize)]
 struct Record {
@@ -87,10 +94,15 @@ pub fn parse_state(slug: &str, text: &str) -> Option<SessionState> {
     Some(SessionState {
         slug: slug.to_string(),
         state,
-        event,
         ts: r.ts,
         message: field("message"),
         session_id: field("session_id"),
+        prompt: (event == "UserPromptSubmit")
+            .then(|| field("prompt"))
+            .flatten()
+            .map(|p| p.chars().take(PROMPT_CHARS).collect()),
+        transcript: field("transcript_path"),
+        event,
     })
 }
 
@@ -242,6 +254,20 @@ pub fn record(dir: &Path, slug: &str, event: &str, payload: &str, ts: u64) -> st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_prompt_and_the_transcript_come_with_a_typed_prompt() {
+        let typed = r#"{"event":"UserPromptSubmit","ts":1,"payload":{"session_id":"s","transcript_path":"/t/s.jsonl","prompt":"dodaj zegar"}}"#;
+        let s = parse_state("p-1", typed).unwrap();
+        assert_eq!(s.prompt.as_deref(), Some("dodaj zegar"));
+        assert_eq!(s.transcript.as_deref(), Some("/t/s.jsonl"));
+        // Other events carry no prompt, even when the payload has such a field.
+        let tool = r#"{"event":"PostToolUse","ts":2,"payload":{"transcript_path":"/t/s.jsonl","prompt":"x"}}"#;
+        let s = parse_state("p-1", tool).unwrap();
+        assert_eq!((s.prompt, s.transcript.as_deref()), (None, Some("/t/s.jsonl")));
+        let long = serde_json::json!({ "event": "UserPromptSubmit", "payload": { "prompt": "ż".repeat(9000) } }).to_string();
+        assert_eq!(parse_state("p-1", &long).unwrap().prompt.unwrap().chars().count(), PROMPT_CHARS);
+    }
 
     #[test]
     fn records_events_like_the_shell_hook() {

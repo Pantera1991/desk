@@ -21,3 +21,12 @@ Verified 2026-10-25 against Claude Code 2.1.310 (`claude --settings <file> -p ..
 | `Notification` with `idle_prompt` | unchanged (Claude already finished; still idle) |
 
 `PostToolUse` is there so a tile leaves "waiting" once a permission prompt is answered.
+
+## Name suggestions
+
+`UserPromptSubmit` carries the typed text as `prompt`, and every event the conversation's
+`transcript_path`. desk passes both to the page with the session state: after a prompt it
+suggests a name for the tile (`tile_name.rs`). Claude Code writes the conversation's title to
+the transcript itself, as `{"type":"ai-title","aiTitle":...}` lines (`custom-title` after
+`/rename`), a few seconds after the first prompt; the title does not change later, so a change
+of topic is spotted by the LLM set in Options.

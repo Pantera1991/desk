@@ -53,6 +53,7 @@ import { bellHtml, notices } from "./notices";
 import { conversationBox } from "./conversationbox";
 import { setPromptAiOn, type PromptAiStatus } from "./prompt-pill";
 import { setSaved, syncTile } from "./saved";
+import { NameTopics, nameAsk } from "./name-suggest";
 import { usageHtml } from "./usage";
 import { UsagePopover } from "./usage-popover";
 import { CpuPopover } from "./cpu-popover";
@@ -100,6 +101,7 @@ export class App {
   private projectsDir = "";
   private tiles = new Map<string, Tile>(); // by session key (see sessions.ts)
   private hook = new Map<string, SessionState>(); // by tmux slug
+  private nameTopics = new NameTopics();
   private running = new Set<string>(); // session keys with a tmux session
   private agents: AgentInfo[] = [];
   private projectCache: Promise<Project[]> | null = null;
@@ -428,6 +430,11 @@ export class App {
         this.layout.tmuxMenu = on;
         this.save();
       },
+      setNameSuggestions: (on) => {
+        this.layout.nameSuggestions = on;
+        if (!on) for (const tile of this.tiles.values()) tile.setSuggestion(null);
+        this.save();
+      },
       setNotifications: (on) => {
         this.layout.notifications = on;
         this.save();
@@ -635,6 +642,7 @@ export class App {
       keys: boot.layout.keys ?? {},
       superKeys: boot.layout.superKeys ?? false,
       tmuxMenu: boot.layout.tmuxMenu ?? false,
+      nameSuggestions: boot.layout.nameSuggestions ?? true,
       fileEditor: boot.layout.fileEditor ?? "",
       externalEditors: boot.layout.externalEditors ?? [],
       filesWindow: boot.layout.filesWindow ?? false,
@@ -795,6 +803,7 @@ export class App {
       // another conversation (a name given now would save that one).
       const stale = this.hook.get(slug);
       if (fresh && stale && stale.ts < startedAt) this.hook.delete(slug);
+      if (fresh) this.nameTopics.forget(slug);
       // Open again: no longer kept in the layout on its behalf.
       this.missing = this.missing.filter((m) => m.key !== key);
       this.endings.forget(key);
@@ -817,6 +826,9 @@ export class App {
       tile.setColor(projectColor(spec.path, this.layout.colors));
       this.showAccount(tile);
       this.tiles.set(key, tile);
+      // A session that was already running: the title its conversation has.
+      const known = this.hook.get(slug);
+      if (known) void this.suggestName(tile, known, true);
       return tile;
     } catch (err) {
       // A deploy Rust would not start (its session had ended after all): forgotten like one refused above, one toast.
@@ -1422,6 +1434,8 @@ export class App {
     // Claude's conversation is saved under the name (⌘S), or forgotten with it.
     const id = tile && this.conversationIn(tile);
     if (tile && id) this.layout.saved = setSaved(this.layout.saved, tile.path, id, name);
+    // The name is the topic now, not what was suggested before it.
+    if (tile) this.nameTopics.forget(tile.slug);
     tile?.setName(name);
     this.save();
     this.render();
@@ -2330,10 +2344,28 @@ export class App {
     if (!tile) return;
     tile.update({ state: displayState(s.state) });
     this.syncSaved(tile);
+    void this.suggestName(tile, s);
     this.renderChrome();
     if (s.state === "waiting" && before !== "waiting" && this.layout.notifications && !document.hasFocus()) {
       sendNotification({ title: t("app.waitingNotice", { name: tile.name }), body: s.message ?? t("app.waitingBody") });
     }
+  }
+
+  /** A name for the tile after hook state `s` (name-suggest.ts): the first
+   *  prompt of a conversation, or one that changes the topic. `opened`: the
+   *  tile has just opened on a session already running. */
+  private async suggestName(tile: Tile, s: SessionState, opened = false): Promise<void> {
+    if (this.nameTopics.stale(tile.slug, s.sessionId)) tile.setSuggestion(null);
+    const ask = nameAsk(s, tile, this.layout.nameSuggestions, opened);
+    if (!ask) return;
+    // A new tile shows nothing yet: what was suggested in its session before counts no more.
+    if (opened) this.nameTopics.forget(tile.slug);
+    const n = this.nameTopics.begin(tile.slug);
+    const title = () => this.layout.titles[tile.key] ?? null;
+    const found = await api.suggestTileName(ask.transcript, ask.prompt, title(), this.nameTopics.topic(tile.slug, ask.conversation)).catch(() => null);
+    if (!this.nameTopics.current(tile.slug, n) || this.tiles.get(tile.key) !== tile || !this.layout.nameSuggestions) return;
+    const name = this.nameTopics.take(tile.slug, ask, found, { conversation: this.conversationIn(tile), title: title() });
+    if (name) tile.setSuggestion(name);
   }
 
   private async setDropdown(change: Parameters<SettingsContext["setDropdown"]>[0]): Promise<void> {

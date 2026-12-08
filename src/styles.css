@@ -730,6 +730,35 @@ html.dragging-card .tile .term {
   font-weight: 600;
 }
 
+/* A name desk suggests (name-suggest.ts): a click takes it, × waves it off. */
+.tile .suggest {
+  padding: 0 calc(5px * var(--ui-scale));
+  border: 1px dashed var(--line-hi);
+  border-radius: 3px;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.tile .suggest::before {
+  content: "✦ ";
+  color: var(--accent);
+}
+
+.tile .suggest:hover {
+  border-color: var(--accent);
+  border-style: solid;
+}
+
+.tile .unsuggest {
+  padding: 0 calc(4px * var(--ui-scale));
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.tile .unsuggest:hover {
+  color: var(--fg);
+}
+
 /* a name given by hand reads first */
 .tile .named {
   color: var(--fg);

@@ -119,6 +119,7 @@ export interface SettingsContext {
   installUpdate: () => Promise<void>;
   setNotifications: (on: boolean) => void;
   setTmuxMenu: (on: boolean) => void;
+  setNameSuggestions: (on: boolean) => void;
   setPromptAi: (change: Partial<PromptAi>) => void;
   toggleAutostart: (path: string) => void;
   addFolder: () => Promise<void>;
@@ -1065,7 +1066,8 @@ export class Settings {
           ) +
           section(
             t("settings.terminalSection"),
-            `<label class="line" data-row><input type="checkbox" data-k="tmux-menu" ${layout.tmuxMenu ? "checked" : ""}/> ${t("settings.tmuxMenu")} <span class="dim">${t("settings.tmuxMenuHint")}</span></label>`,
+            `<label class="line" data-row><input type="checkbox" data-k="tmux-menu" ${layout.tmuxMenu ? "checked" : ""}/> ${t("settings.tmuxMenu")} <span class="dim">${t("settings.tmuxMenuHint")}</span></label>
+      <label class="line" data-row><input type="checkbox" data-k="name-suggestions" ${layout.nameSuggestions ? "checked" : ""}/> ${t("settings.nameSuggestions")} <span class="dim">${t("settings.nameSuggestionsHint")}</span></label>`,
           ),
       ],
       [
@@ -1452,6 +1454,9 @@ export class Settings {
     this.bindCpuPanel(box);
     box.querySelector<HTMLInputElement>('[data-k="tmux-menu"]')!.addEventListener("change", (e) => {
       this.ctx.setTmuxMenu((e.target as HTMLInputElement).checked);
+    });
+    box.querySelector<HTMLInputElement>('[data-k="name-suggestions"]')!.addEventListener("change", (e) => {
+      this.ctx.setNameSuggestions((e.target as HTMLInputElement).checked);
     });
     box.querySelector<HTMLInputElement>('[data-k="prompt-ai-on"]')!.addEventListener("change", (e) => {
       this.ctx.setPromptAi({ enabled: (e.target as HTMLInputElement).checked });

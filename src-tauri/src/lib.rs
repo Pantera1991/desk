@@ -50,6 +50,7 @@ pub mod prompt_status;
 pub mod pty;
 pub mod state_watch;
 pub mod thermal;
+pub mod tile_name;
 pub mod tmux;
 pub mod wg_tunnel;
 mod window_place;
@@ -352,6 +353,40 @@ fn prompt_ai_vpn(app: State<App>) -> Option<String> {
 #[tauri::command]
 fn set_prompt_ai_vpn(app: State<App>, conf: String) -> Result<Option<String>, String> {
     prompt_ai::save_vpn(&app.layout_path, &conf)
+}
+
+/// A name for the Claude tile whose conversation is in `transcript`, after
+/// `prompt` was typed there (None: only the title the conversation already
+/// has); `name` is the tile's own, `topic` the last name suggested for this
+/// conversation. Waits for Claude Code's title, so off the main thread.
+#[tauri::command]
+async fn suggest_tile_name(
+    app: State<'_, App>,
+    transcript: String,
+    prompt: Option<String>,
+    name: Option<String>,
+    topic: Option<String>,
+) -> Result<Option<tile_name::Suggestion>, String> {
+    let layout_path = app.layout_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let transcript = Path::new(&transcript);
+        if !tile_name::is_transcript(transcript) {
+            return None;
+        }
+        let saved = layout::load(&layout_path);
+        if !saved.name_suggestions {
+            return None;
+        }
+        let ask = |body: &serde_json::Value| tile_name::ask_llm(&layout_path, body);
+        let src = tile_name::Sources {
+            cfg: tile_name::llm(&saved.prompt_ai),
+            ask: &ask,
+            title_wait: tile_name::TITLE_WAIT,
+        };
+        tile_name::suggest(transcript, prompt.as_deref(), name.as_deref(), topic.as_deref(), &src)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// The prompt pill's "Cofnij": the next Ctrl+G in that session puts back the
@@ -1205,6 +1240,7 @@ pub fn run() {
             set_prompt_ai_vpn,
             set_super_keys,
             prompt_ai_undo,
+            suggest_tile_name,
             open_session,
             kill_session,
             pty_attach,

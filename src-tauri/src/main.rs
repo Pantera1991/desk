@@ -16,6 +16,11 @@ fn main() {
             args.get(1).map_or("", String::as_str),
             args.get(2).map_or("", String::as_str),
         ),
+        // A chat request to the LLM from Options, for tile names (tile_name.rs).
+        Some("--desk-llm") => desk_lib::prompt_ai::run_chat(
+            args.get(1).map_or("", String::as_str),
+            args.get(2).map_or("", String::as_str),
+        ),
         _ => desk_lib::run(),
     }
 }
