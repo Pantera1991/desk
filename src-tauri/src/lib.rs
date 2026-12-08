@@ -987,6 +987,25 @@ fn git_switch(path: String, branch: String) -> Result<(), String> {
     git::switch(Path::new(&path), &branch)
 }
 
+/// What the palette shows about worktrees: branch, changes, merged or not.
+#[tauri::command(async)]
+fn worktree_states(paths: Vec<String>) -> Vec<Option<worktrees::WorktreeState>> {
+    worktrees::states(&paths.into_iter().map(PathBuf::from).collect::<Vec<_>>())
+}
+
+/// Bytes a worktree takes on disk; only for a linked worktree.
+#[tauri::command(async)]
+fn worktree_size(path: String) -> Option<u64> {
+    let path = Path::new(&path);
+    git::main_repo_of(path)?;
+    worktrees::dir_size(path, std::time::Duration::from_secs(20))
+}
+
+#[tauri::command(async)]
+fn worktree_remove(path: String, expect_merged: bool) -> Result<(), String> {
+    worktrees::remove(Path::new(&path), expect_merged)
+}
+
 #[tauri::command]
 fn tile_info(paths: Vec<String>) -> Vec<TileInfo> {
     paths
@@ -1295,6 +1314,9 @@ pub fn run() {
             preview_file,
             run_targets,
             git_switch,
+            worktree_states,
+            worktree_size,
+            worktree_remove,
             git_status_summary,
             list_projects,
             list_sessions,
