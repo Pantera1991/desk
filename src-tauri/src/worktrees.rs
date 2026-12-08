@@ -165,6 +165,17 @@ pub fn remove(work_tree: &Path, expect_merged: bool) -> Result<(), String> {
         )
         .to_string());
     }
+    // Commits of a detached HEAD have no branch to stay on: they must be on some other ref.
+    if state.detached && !state.merged {
+        let held = read(work_tree, &["for-each-ref", "--contains", "HEAD", "--count=1", "refs/heads", "refs/remotes"]);
+        if !held.is_some_and(|out| !out.trim().is_empty()) {
+            return Err(tr!(
+                "commity tego worktree nie są na żadnej gałęzi; utwórz gałąź albo usuń go w terminalu",
+                "this worktree's commits are on no branch; create a branch or remove it in a terminal"
+            )
+            .to_string());
+        }
+    }
     let path = work_tree.to_str().ok_or_else(|| tr!("to nie jest worktree", "not a worktree").to_string())?;
     let limit = Duration::from_secs(30);
     match git(&main, &["worktree", "remove", path], limit) {
@@ -482,6 +493,28 @@ mod tests {
         fs::remove_dir_all(&b).unwrap();
         assert_eq!(remove(&a, false), Ok(()));
         assert_eq!(git(&main, &["worktree", "list"]).lines().count(), 1);
+    }
+
+    #[test]
+    fn detached_commits_on_no_branch_are_kept() {
+        let (_tmp, main) = repo();
+        let wt = main.parent().unwrap().join("wt");
+        git(&main, &["worktree", "add", "-q", "--detach", wt.to_str().unwrap()]);
+        commit(&wt, "b.txt", "b\n");
+        assert!(remove(&wt, false).is_err());
+        assert!(wt.join("b.txt").exists());
+    }
+
+    #[test]
+    fn detached_at_a_branch_tip_can_go() {
+        let (_tmp, main) = repo();
+        let one = add_wt(&main, "one", "feat/y");
+        commit(&one, "b.txt", "b\n");
+        let two = main.parent().unwrap().join("two");
+        git(&main, &["worktree", "add", "-q", "--detach", two.to_str().unwrap(), "feat/y"]);
+        assert_eq!(remove(&two, false), Ok(()));
+        assert!(!two.exists());
+        assert!(has_branch(&main, "feat/y"));
     }
 
     #[test]
