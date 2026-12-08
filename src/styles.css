@@ -1852,6 +1852,24 @@ html.dragging-card .tile .term {
   color: var(--danger);
 }
 
+/* Options → General → GitHub: gh's state, and the login code to type on github.com. */
+.settings .gh-status .line {
+  flex-wrap: wrap;
+  margin: calc(4px * var(--ui-scale)) 0;
+}
+
+.settings .gh-ok {
+  color: var(--working);
+}
+
+.settings .gh-code {
+  font-family: var(--mono);
+  font-size: 1.15em;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+  user-select: all;
+}
+
 /* A newer desk to install, in the colour of the ↑ chip in the top bar. */
 .settings .update-ready {
   color: var(--accent);

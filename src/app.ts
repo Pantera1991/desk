@@ -514,6 +514,10 @@ export class App {
         clearTimeout(this.saveTimer);
         return this.persist();
       },
+      githubRepos: (fresh) => {
+        if (fresh) this.githubRepos = null;
+        return this.repos();
+      },
     });
   }
 

@@ -322,6 +322,25 @@ export interface GithubRepo {
   private: boolean;
 }
 
+/** The GitHub CLI as Options shows it (github.rs). */
+export interface GithubStatus {
+  /** `gh --version`'s number; null: no gh. */
+  version: string | null;
+  /** The account gh works as. */
+  login: string | null;
+  /** gh is there but has no working login. */
+  loggedOut: boolean;
+  /** Anything else, in gh's words. */
+  error: string | null;
+}
+
+/** gh's browser login: the code to type on `url`. */
+export interface GithubLoginCode {
+  id: number;
+  code: string;
+  url: string;
+}
+
 export interface SessionInfo {
   slug: string;
   path: string;
@@ -707,6 +726,10 @@ export const api = {
   createProject: (parent: string, name: string, git: boolean) =>
     invoke<string>("create_project", { parent, name, git }),
   githubRepos: () => invoke<GithubRepo[]>("github_repos"),
+  githubStatus: () => invoke<GithubStatus>("github_status"),
+  githubLoginStart: () => invoke<GithubLoginCode>("github_login_start"),
+  githubLoginWait: (id: number) => invoke<void>("github_login_wait", { id }),
+  githubLoginCancel: () => invoke<void>("github_login_cancel"),
   cloneProject: (parent: string, name: string, repo: string) =>
     invoke<string>("clone_project", { parent, name, repo }),
   killSession: (slug: string) => invoke<void>("kill_session", { slug }),

@@ -379,6 +379,32 @@ async fn github_repos() -> Result<Vec<github::Repo>, String> {
 }
 
 #[tauri::command]
+async fn github_status() -> Result<github::Status, String> {
+    tauri::async_runtime::spawn_blocking(github::status)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn github_login_start() -> Result<github::LoginCode, String> {
+    tauri::async_runtime::spawn_blocking(github::login_start)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn github_login_wait(id: u64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || github::login_wait(id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn github_login_cancel() {
+    github::login_cancel();
+}
+
+#[tauri::command]
 async fn clone_project(parent: String, name: String, repo: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         github::clone(Path::new(&parent), &name, &repo).map(|p| p.display().to_string())
@@ -1265,6 +1291,10 @@ pub fn run() {
             list_agents,
             create_project,
             github_repos,
+            github_status,
+            github_login_start,
+            github_login_wait,
+            github_login_cancel,
             clone_project,
             dropped_paths,
             recent_conversations,
@@ -1359,6 +1389,8 @@ pub fn run() {
                 app.sessions.shutdown();
                 // Sleep goes back to normal (the lid watchdog also notices desk is gone).
                 handle.state::<AppCoffee>().0.shutdown(None);
+                // A GitHub login still waiting for its code would poll on for 15 minutes.
+                github::login_cancel();
             }
         });
 }
