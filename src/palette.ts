@@ -1,10 +1,14 @@
 // ⌘P project palette: search, Tab picks the agent, Enter opens a tile,
-// ⌘Enter toggles autostart, ⌘⌫ kills a running session.
+// ⌘Enter toggles autostart, ⌘⌫ kills a running session or removes a git
+// worktree nobody works in (merged ones are folded into one row per repo).
 import type { AgentInfo, GithubRepo, Project } from "./api";
 import { exactRepo, matchRepos, repoName } from "./github";
 import { t } from "./i18n";
 import { ago, rows, shortPath, type Row } from "./projects";
 import { escapeHtml } from "./tile";
+import { choiceBox, toast } from "./ui";
+import { formatSize } from "./upload-view";
+import { removeWorktrees, worktreeLabel, worktreeMeta, type WorktreeStore } from "./worktrees";
 import { keysIn } from "./keys";
 import { PLATFORM, shortcut } from "./platform";
 
@@ -29,6 +33,14 @@ export interface PaletteContext {
   /** Where a repo picked here gets cloned. */
   projectsDir: () => string;
   cloneRepo: (repo: GithubRepo, agent: string) => void;
+  /** Lives as long as the app, so a second ⌘P starts from the last known states. */
+  worktrees: WorktreeStore;
+  /** An open tile or a running session of any agent in this path. */
+  isBusy: (path: string) => boolean;
+  /** `git worktree remove`, never forced; refuses when `expectMerged` no longer holds. */
+  removeWorktree: (path: string, expectMerged: boolean) => Promise<void>;
+  /** After a removal: drop the path from autostart and colours, save the layout. */
+  forgetProject: (path: string) => void;
 }
 
 const MAX_ROWS = 200;
@@ -56,6 +68,10 @@ export class Palette {
   private reposState: "loading" | "ok" | "failed" = "loading";
   /** Enter waits for GitHub before it makes an empty project. */
   private waitingGithub = false;
+  /** Repos whose group of merged worktrees is expanded; until the palette closes. */
+  private expanded = new Set<string>();
+  /** A removal is being confirmed or done: the palette's keys wait. */
+  private removing = false;
   private agent = "claude";
 
   constructor(private ctx: PaletteContext) {}
@@ -115,12 +131,21 @@ export class Palette {
     this.ctx.repos(REFRESH_MS).then(take, failed);
     this.all = await this.ctx.projects();
     this.refresh();
+    this.loadWorktrees();
   }
 
   close(): void {
     this.el?.remove();
     this.el = null;
+    this.expanded.clear();
   }
+
+  /** Branch, changes, merged or not and size of every worktree; the list follows as they come. */
+  private loadWorktrees(): void {
+    const paths = this.all.filter((p) => p.worktreeOf).map((p) => p.path);
+    void this.ctx.worktrees.refresh(paths, () => this.refresh());
+  }
+
 
   /** Re-render after open/running/autostart state changed. */
   refresh(): void {
@@ -129,7 +154,8 @@ export class Palette {
     this.input.placeholder = t("palette.placeholder");
     // A row picked by hand stays picked when the GitHub list comes and moves the rows.
     const keep = this.moved ? this.rowKey(this.selected) : null;
-    const r = rows(this.all, q);
+    const store = this.ctx.worktrees;
+    const r = rows(this.all, q, { state: (path) => store.state(path), busy: this.ctx.isBusy, expanded: this.expanded, now: Date.now() });
     this.shown = r.slice(0, MAX_ROWS);
     const local = new Set(this.all.map((p) => p.name.toLowerCase()));
     this.remote = matchRepos(this.repos, q, 5).filter((repo) => !local.has(repoName(repo).toLowerCase()));
@@ -169,7 +195,7 @@ export class Palette {
   private defaultRow(q: string): number {
     const name = q.trim().toLowerCase();
     if (!name) return 0;
-    const local = this.shown.findIndex((r) => r.project.name.toLowerCase() === name);
+    const local = this.shown.findIndex((r) => !r.fold && r.project.name.toLowerCase() === name);
     if (local >= 0) return local;
     const repo = exactRepo(this.remote, name);
     return repo >= 0 ? this.shown.length + repo : 0;
@@ -178,13 +204,16 @@ export class Palette {
   /** What row `i` is, apart from where it stands. */
   private rowKey(i: number): string {
     const repoAt = i - this.shown.length;
-    if (i < this.shown.length) return `p:${this.shown[i]!.project.path}`;
+    const row = this.shown[i];
+    // A repo's group of merged worktrees is its own row, whichever worktree leads it.
+    if (row) return row.fold ? `f:${row.parent?.path}` : `p:${row.project.path}`;
     if (repoAt < this.remote.length) return `r:${this.remote[repoAt]!.fullName}`;
     return `a:${repoAt - this.remote.length}`;
   }
 
   private indexOf(key: string): number {
-    if (key.startsWith("p:")) return this.shown.findIndex((r) => `p:${r.project.path}` === key);
+    if (key.startsWith("p:")) return this.shown.findIndex((r) => !r.fold && `p:${r.project.path}` === key);
+    if (key.startsWith("f:")) return this.shown.findIndex((r) => r.fold && `f:${r.parent?.path}` === key);
     if (key.startsWith("r:")) {
       const i = this.remote.findIndex((r) => `r:${r.fullName}` === key);
       return i < 0 ? -1 : this.shown.length + i;
@@ -192,16 +221,34 @@ export class Palette {
     return this.shown.length + this.remote.length + Number(key.slice(2));
   }
 
+  /** A repo's merged worktrees in one row: ↵ unfolds it, ⌘⌫ removes them all. */
+  private foldHtml(row: Row, i: number): string {
+    const store = this.ctx.worktrees;
+    const sizes = row.fold!.map((p) => store.size(p.path)).filter((b) => b !== undefined);
+    const size = sizes.length ? formatSize(sizes.reduce((a, b) => a + b, 0)) : "";
+    return `<div class="row child fold ${i === this.selected ? "sel" : ""}" data-i="${i}">
+      <span class="dot fold"></span>
+      <span class="name"><span class="wt">${row.expanded ? "▾" : "▸"}</span> ${t("palette.wtFold", { n: row.fold!.length })}</span>
+      <span class="path">${size}</span>
+      <span class="age">${ago(row.project.lastActiveMs)}</span></div>`;
+  }
+
   private rowHtml(row: Row, i: number): string {
+    if (row.fold) return this.foldHtml(row, i);
     const p = row.project;
     const open = this.ctx.isOpen(p.path, this.agent);
     const tags = [
       open ? `<span class="tag open">${t("palette.tagOpen")}</span>` : "",
       !open && this.ctx.isRunning(p.path, this.agent) ? `<span class="tag run">${t("palette.tagRunning")}</span>` : "",
       this.ctx.isAutostart(p.path, this.agent) ? `<span class="tag auto">${t("palette.tagAutostart")}</span>` : "",
+      row.parent && row.state?.merged && row.state.dirty === 0 ? `<span class="tag merged">${t("palette.tagMerged")}</span>` : "",
     ].join("");
-    const name = row.parent && !this.input.value.trim() ? `<span class="wt">↳</span> ${escapeHtml(p.name)}` : escapeHtml(p.name);
-    const parent = row.parent ? `<span class="dim"> · worktree ${escapeHtml(row.parent.name)}</span>` : "";
+    // Under its repo a worktree says what it holds; in search results, whose it is.
+    const listed = row.parent && !this.input.value.trim();
+    const name = listed ? `<span class="wt">↳</span> ${escapeHtml(worktreeLabel(p.name, row.state))}` : escapeHtml(p.name);
+    const meta = row.parent ? worktreeMeta(row.state, this.ctx.worktrees.size(p.path)) : "";
+    const notes = [row.parent && !listed ? `worktree ${row.parent.name}` : "", meta].filter(Boolean);
+    const parent = notes.length ? `<span class="dim"> · ${escapeHtml(notes.join(" · "))}</span>` : "";
     return `<div class="row ${i === this.selected ? "sel" : ""} ${row.parent ? "child" : ""}" data-i="${i}">
       <span class="dot" style="background:${this.ctx.color(p.path)}"></span>
       <span class="name">${name}${parent}</span>
@@ -218,7 +265,48 @@ export class Palette {
       ${repo.private ? `<span class="tag">${t("common.private")}</span>` : ""}<span class="tag gh">GitHub</span></div>`;
   }
 
+  /** ⌘⌫: kill the session; without one, remove the worktree (or a repo's merged ones). */
+  private removeKey(row: Row): void {
+    const p = row.project;
+    if (row.fold) void this.removeWorktrees(row.fold, row.parent?.name ?? "", true);
+    else if (this.ctx.isRunning(p.path, this.agent)) this.ctx.kill(p.path, this.agent);
+    else if (!p.worktreeOf) return;
+    else if (this.ctx.isBusy(p.path)) toast(t("palette.wtBusy"), { kind: "warn" });
+    else void this.removeWorktrees([p], row.parent?.name ?? "", false);
+  }
+
+  private async removeWorktrees(list: Project[], parentName: string, group: boolean): Promise<void> {
+    const store = this.ctx.worktrees;
+    const items = list.map((p) => ({ path: p.path, name: p.name, state: store.state(p.path), sizeBytes: store.size(p.path) }));
+    this.removing = true;
+    try {
+      const removed = await removeWorktrees(
+        items,
+        parentName,
+        {
+          ask: (q) => choiceBox(q.message, t("palette.wtRemoveOk"), { details: q.details, warning: q.warning }).then((v) => v === "ok"),
+          remove: (path, expectMerged) => this.ctx.removeWorktree(path, expectMerged),
+          toast: (message, error) => toast(message, { kind: error ? "error" : "info" }),
+        },
+        group,
+      );
+      for (const path of removed) {
+        this.ctx.forgetProject(path);
+        store.forget(path);
+      }
+      if (removed.length) this.all = await this.ctx.projects();
+    } finally {
+      this.removing = false;
+    }
+    if (!this.el) return;
+    this.input.focus();
+    this.refresh();
+    // A refused removal means the state desk showed was stale.
+    this.loadWorktrees();
+  }
+
   private onKey(e: KeyboardEvent): void {
+    if (this.removing) return;
     const count = this.shown.length + this.remote.length + 3;
     if (e.key === "Tab") {
       const ids = this.ctx.agents().filter(usable).map((a) => a.id);
@@ -235,7 +323,7 @@ export class Palette {
       if (row) this.ctx.toggleAutostart(row.project.path, this.agent);
     } else if (e.key === "Backspace" && (PLATFORM === "mac" ? e.metaKey : e.ctrlKey)) {
       const row = this.shown[this.selected];
-      if (row && this.ctx.isRunning(row.project.path, this.agent)) this.ctx.kill(row.project.path, this.agent);
+      if (row) this.removeKey(row);
     } else if (e.key === "Enter") {
       e.preventDefault();
       void this.activate();
@@ -252,6 +340,15 @@ export class Palette {
 
   private async activate(): Promise<void> {
     if (this.waitingGithub) return; // Enter again while GitHub is asked
+    const group = this.shown[this.selected];
+    if (group?.fold) {
+      // ↵ on a repo's merged worktrees shows or hides them; the row stays picked.
+      const repo = group.parent!.path;
+      if (!this.expanded.delete(repo)) this.expanded.add(repo);
+      this.moved = true;
+      this.refresh();
+      return;
+    }
     // Enter fell on "New project" only because nothing is called what you
     // typed. GitHub may have it in a list still on its way or older than the
     // repo (made a minute ago): ask it first, instead of an empty folder.

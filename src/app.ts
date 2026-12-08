@@ -33,6 +33,7 @@ import * as L from "./lanes";
 import { label, mark, sizable, splitLine, watchDrag, type Box } from "./drag";
 import { Palette } from "./palette";
 import { pickColor, PROJECT_COLORS, projectColor } from "./projects";
+import { WorktreeStore } from "./worktrees";
 import { agentLabel, background, Endings, keyOf, nextInstance, parseKey, sessionsLabel, type Place } from "./sessions";
 import { dropped } from "./address";
 import { DEFAULT_HOTKEY, hotkeyLabel } from "./hotkey";
@@ -105,6 +106,8 @@ export class App {
   private running = new Set<string>(); // session keys with a tmux session
   private agents: AgentInfo[] = [];
   private projectCache: Promise<Project[]> | null = null;
+  /** What the palette knows about git worktrees, kept between its openings. */
+  private worktrees = new WorktreeStore({ states: (paths) => api.worktreeStates(paths), size: (path) => api.worktreeSize(path) });
   private active: string | null = null;
   private opening = new Map<string, Promise<void>>();
   /** Tiles closed with ⌘Q or ✕, newest last, for ⌘⇧T: key and the Claude conversation in it. */
@@ -326,6 +329,10 @@ export class App {
       projectsDir: () => this.layout.projectsDir ?? this.projectsDir,
       cloneRepo: (repo, agent) => void this.cloneRepo(repo, agent),
       chat: (agent) => void this.openChat(agent),
+      worktrees: this.worktrees,
+      isBusy: (path) => [...this.tiles.keys(), ...this.running].some((key) => parseKey(key).path === path),
+      removeWorktree: (path, expectMerged) => api.worktreeRemove(path, expectMerged),
+      forgetProject: (path) => this.forgetProject(path),
     });
     this.settings = new Settings({
       home: () => this.home,
@@ -2304,6 +2311,14 @@ export class App {
       this.githubRepos = { at: Date.now(), list };
     }
     return this.githubRepos.list;
+  }
+
+  /** A folder desk removed (a git worktree): nothing in the layout points at it any more. */
+  private forgetProject(path: string): void {
+    this.layout.autostart = this.layout.autostart.filter((key) => parseKey(key).path !== path);
+    delete this.layout.colors[path];
+    this.projectCache = null;
+    this.changed();
   }
 
   private projects(): Promise<Project[]> {

@@ -10,6 +10,26 @@ export interface Project {
   claudeSessions: number;
 }
 
+/** What a linked git worktree holds (worktrees.rs). */
+export interface WorktreeState {
+  path: string;
+  /** Branch name, or 7 characters of the commit when detached. */
+  branch: string | null;
+  detached: boolean;
+  /** Changed or untracked paths. */
+  dirty: number;
+  /** Every commit is already in a base branch (main, master, develop). */
+  merged: boolean;
+  /** Its commits themselves are in a base branch (not only the same changes): the branch can go with it. */
+  contained: boolean;
+  /** Commits outside `base`. */
+  ahead: number;
+  /** The base it is merged into, else the closest one ("upstream/main"). */
+  base: string | null;
+  /** Ignored files and folders, as git names them ("src-tauri/target/", ".env"). */
+  ignored: string[];
+}
+
 /** Sessions of a card one under another, side by side, or one at a time. */
 export type CardMode = "stack" | "row" | "tabs";
 
@@ -820,6 +840,12 @@ export const api = {
   chatDir: () => invoke<string>("chat_dir"),
   gitBranches: (path: string) => invoke<string[]>("git_branches", { path }),
   gitSwitch: (path: string, branch: string) => invoke<void>("git_switch", { path, branch }),
+  /** One per path, in order; null for what is not a linked worktree or could not be read. */
+  worktreeStates: (paths: string[]) => invoke<(WorktreeState | null)[]>("worktree_states", { paths }),
+  /** Bytes on disk; null when not a worktree or the count took too long. */
+  worktreeSize: (path: string) => invoke<number | null>("worktree_size", { path }),
+  /** `git worktree remove`, never forced. `expectMerged`: refuse when it is no longer merged. */
+  worktreeRemove: (path: string, expectMerged: boolean) => invoke<void>("worktree_remove", { path, expectMerged }),
   usage: (agents: string[]) => invoke<Usage[]>("usage", { agents }),
   /** The usage popover's history, sessions and (unless null) share of the 5-hour window. */
   usageDetails: (agent: string, account: string | null, share: UsageShare | null) =>

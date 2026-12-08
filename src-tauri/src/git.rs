@@ -21,6 +21,19 @@ pub fn git_dir(work_tree: &Path) -> Option<PathBuf> {
     })
 }
 
+/// The main repository of a linked worktree (its git directory is
+/// `<main>/.git/worktrees/<name>`); `None` for the main repository itself
+/// and for anything that is not a worktree.
+pub fn main_repo_of(work_tree: &Path) -> Option<PathBuf> {
+    let git = git_dir(work_tree)?;
+    let worktrees = git.parent()?;
+    let dot_git = worktrees.parent()?;
+    if worktrees.file_name()? != "worktrees" || dot_git.file_name()? != ".git" {
+        return None;
+    }
+    Some(dot_git.parent()?.to_path_buf())
+}
+
 pub fn branch(work_tree: &Path) -> Option<String> {
     let head = std::fs::read_to_string(git_dir(work_tree)?.join("HEAD")).ok()?;
     parse_head(&head)
@@ -220,6 +233,9 @@ mod tests {
         assert_eq!(branch(&main).as_deref(), Some("main"));
         assert_eq!(branch(&wt).as_deref(), Some("feature"));
         assert_eq!(branch(tmp.path()), None);
+        assert_eq!(main_repo_of(&wt), Some(main.clone()));
+        assert_eq!(main_repo_of(&main), None);
+        assert_eq!(main_repo_of(tmp.path()), None);
     }
 
     #[test]

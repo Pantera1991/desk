@@ -151,21 +151,8 @@ fn add_project(
     }
     let project = projects.entry(path.clone()).or_insert_with(|| {
         let git = git_dir(&path);
-        let worktree_of = git.as_ref().and_then(|git| {
-            let worktrees = git.parent()?;
-            let dot_git = worktrees.parent()?;
-            if worktrees.file_name()? != "worktrees" || dot_git.file_name()? != ".git" {
-                return None;
-            }
-            Some(
-                dot_git
-                    .parent()?
-                    .canonicalize()
-                    .ok()?
-                    .to_string_lossy()
-                    .into_owned(),
-            )
-        });
+        let worktree_of = crate::git::main_repo_of(&path)
+            .and_then(|main| Some(main.canonicalize().ok()?.to_string_lossy().into_owned()));
         let last_active_ms = git.as_ref().map_or(0, |git| {
             ["HEAD", "index"]
                 .iter()

@@ -1519,6 +1519,20 @@ html.dragging-card .tile .term {
   color: var(--dim);
 }
 
+/* a worktree whose commits are already in main */
+.tag.merged {
+  color: var(--dim);
+}
+
+/* a repo's merged worktrees in one row: no project colour of its own */
+.dot.fold {
+  background: none;
+}
+
+.palette .row.fold .name {
+  color: var(--dim);
+}
+
 /* A GitHub repo not cloned yet: an empty ring instead of the project color. */
 .dot.gh {
   background: none;

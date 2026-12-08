@@ -1,11 +1,39 @@
 // Palette list: fuzzy matching and worktrees grouped under their main repo.
-import type { Project } from "./api";
+import type { Project, WorktreeState } from "./api";
 
 export interface Row {
   project: Project;
   /** Main repo this worktree belongs to, when shown under it. */
   parent?: Project;
   score: number;
+  /** Known state of a worktree row. */
+  state?: WorktreeState;
+  /** A group row: the foldable worktrees of `parent`, newest first; `project` is the newest of them. */
+  fold?: Project[];
+  /** The group is expanded: its worktrees follow as ordinary rows. */
+  expanded?: boolean;
+}
+
+/** A merged worktree left alone this long is folded into its repo's group row. */
+export const FOLD_QUIET_MS = 86_400_000;
+
+export interface FoldOptions {
+  state: (path: string) => WorktreeState | undefined;
+  /** An open tile or a running session of any agent in this path. */
+  busy: (path: string) => boolean;
+  /** Parent paths whose group is expanded. */
+  expanded: Set<string>;
+  now: number;
+}
+
+/**
+ * Nothing left to do in this worktree: merged, clean, not in use and quiet
+ * for a day. The day keeps a just-created worktree (HEAD still equal to its
+ * base) and sessions started outside desk out of the group.
+ */
+export function foldable(p: Project, o: FoldOptions): boolean {
+  const s = o.state(p.path);
+  return !!s && s.merged && s.dirty === 0 && !o.busy(p.path) && o.now - p.lastActiveMs >= FOLD_QUIET_MS;
 }
 
 /** Subsequence match, higher is better; -1 when `query` does not match. */
@@ -38,14 +66,19 @@ function rank(query: string, p: Project, parent?: Project): number {
 /**
  * Without a query: projects by recent activity, each main repo followed by
  * its worktrees. With a query: best matches first, worktrees keep their parent label.
+ * With `fold`: worktree rows carry their state, and without a query the
+ * foldable ones of a repo become one group row after its other worktrees.
  */
-export function rows(projects: Project[], query: string): Row[] {
+export function rows(projects: Project[], query: string, fold?: FoldOptions): Row[] {
   const byPath = new Map(projects.map((p) => [p.path, p]));
   const parentOf = (p: Project) => (p.worktreeOf ? byPath.get(p.worktreeOf) : undefined);
 
   if (query.trim()) {
     return projects
-      .map((p) => ({ project: p, parent: parentOf(p), score: rank(query.trim(), p, parentOf(p)) }))
+      .map((p): Row => {
+        const parent = parentOf(p);
+        return { project: p, parent, score: rank(query.trim(), p, parent), state: parent && fold?.state(p.path) };
+      })
       .filter((r) => r.score >= 0)
       .sort((a, b) => b.score - a.score || b.project.lastActiveMs - a.project.lastActiveMs);
   }
@@ -59,7 +92,18 @@ export function rows(projects: Project[], query: string): Row[] {
   for (const p of projects) {
     if (parentOf(p)) continue;
     out.push({ project: p, score: 0 });
-    for (const c of children.get(p.path) ?? []) out.push({ project: c, parent: p, score: 0 });
+    const kids = children.get(p.path) ?? [];
+    const row = (c: Project): Row => ({ project: c, parent: p, score: 0, state: fold?.state(c.path) });
+    if (!fold) {
+      for (const c of kids) out.push({ project: c, parent: p, score: 0 });
+      continue;
+    }
+    const folded = kids.filter((c) => foldable(c, fold)).sort((a, b) => b.lastActiveMs - a.lastActiveMs);
+    for (const c of kids) if (!folded.includes(c)) out.push(row(c));
+    if (!folded.length) continue;
+    const expanded = fold.expanded.has(p.path);
+    out.push({ project: folded[0], parent: p, score: 0, fold: folded, expanded });
+    if (expanded) out.push(...folded.map(row));
   }
   return out;
 }
