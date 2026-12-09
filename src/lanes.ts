@@ -6,15 +6,30 @@ export type ProjectOf = (key: string) => string;
 
 /**
  * How a card lays its sessions out. Tabs and side by side need two sessions:
- * a card down to one stacks it, so the session can fold (tabs always show one
- * unfolded). Side by side also needs one of them unfolded (`unfolded`): there
- * a folded session is a narrow upright strip, and strips alone would give the
- * card no height, so its headers stack. The chosen mode stays in the layout
- * and returns with a second session, or with one unfolded.
+ * a card down to one stacks it, so the session can fold. Both also need one of
+ * them unfolded (`unfolded`): tabs always show one session unfolded, and side
+ * by side a folded session is a narrow upright strip, so strips alone would
+ * give the card no height. With every session folded the headers stack. The
+ * chosen mode stays in the layout and returns with a second session, or with
+ * one unfolded.
  */
 export function cardLayout<M extends string>(mode: M, sessions: number, unfolded = sessions): M | "stack" {
   if (sessions < 2) return "stack";
-  return mode === "row" && unfolded === 0 ? "stack" : mode;
+  return (mode === "row" || mode === "tabs") && unfolded === 0 ? "stack" : mode;
+}
+
+/**
+ * The folded sessions after folding or unfolding `key`, one of its card's
+ * sessions (`mates`). A card showing one session at a time (`tabbed`: set to
+ * tabs, or too low for its sessions) folds as a whole, since the session shown
+ * there is never folded. A card set to tabs (`tabs`) unfolds as a whole too,
+ * back to its tabs.
+ */
+export function toggleFold(folded: string[], key: string, mates: string[], card: { tabbed: boolean; tabs: boolean }): string[] {
+  const rest = (keys: string[]) => folded.filter((k) => !keys.includes(k));
+  if (card.tabbed) return [...rest(mates), ...mates];
+  if (!folded.includes(key)) return [...folded, key];
+  return rest(card.tabs ? mates : [key]);
 }
 
 export function clone(lanes: Lanes): Lanes {
