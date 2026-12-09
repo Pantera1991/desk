@@ -1,5 +1,23 @@
 # Zmiany
 
+## 0.2.20 (2026-12-09)
+
+- **Zadanie w tle to znaczek, nie stan.** Po skończonej turze kafelek jest „gotowe” albo
+  „bezczynna” jak zawsze, bo odpowiedź czeka na Ciebie, a to, co Claude zostawił uruchomione,
+  pokazuje zielony ◐ obok chipa i na zakładce sesji; dymek podaje zadanie, np.
+  „w tle: shell · gh run watch”. Wcześniej stan „w tle” zasłaniał koniec tury. Sesja, która
+  opublikowała artefakt, nie pokazuje już fałszywego „w tle”: nasłuch artefaktu nie jest pracą.
+- **Okno gita.** Ikona gałęzi na górnym pasku otwiera osobne okno z drzewem branchy i grafem
+  historii aktywnego projektu. Prawy klik na branchu: Przełącz, Merge, Nowy branch i Push;
+  na górze Push, Fetch i ⟳. Push najpierw pokazuje podgląd: `branch → remote : branch`,
+  commity do wysłania i drzewo zmienionych plików, z wyborem wysyłania tagów. Push idzie zawsze
+  na branch o tej samej nazwie i nigdy nie czeka w tle na hasło: wtedy proponuje „Push w
+  terminalu”.
+- **Pochodzenie i rozmiar projektu w ⌘P.** Wiersz projektu pokazuje, skąd jest (`○ właściciel/repo`,
+  `host/ścieżka`, „tylko lokalnie” albo „bez gita”), a przy nazwie łączny rozmiar na dysku
+  razem z worktree. Nazwa repo znajduje projekt także wtedy, gdy folder nazywa się inaczej,
+  a paleta nie podsuwa „sklonuj” dla repo, które już leży na dysku.
+
 ## 0.2.19 (2026-12-09)
 
 - **Stan „w tle”.** Gdy Claude kończy turę i zostawia coś uruchomionego (powłokę, subagenta,
