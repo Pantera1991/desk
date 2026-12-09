@@ -4426,6 +4426,139 @@ p.up-model {
   --lane-7: color-mix(in srgb, var(--lane-2) 50%, var(--lane-0));
 }
 
+/* File status colors of the push dialog; built from theme colors so both themes read. */
+:root {
+  --git-added: var(--working);
+  --git-modified: var(--accent);
+  --git-deleted: var(--dim);
+  --git-renamed: var(--model);
+}
+
+/* pushBox (push-box.ts): commits on the left, the files of the selected row on the right. */
+.dialog.push {
+  width: min(820px, 92vw);
+  height: min(520px, 80vh);
+  max-height: none;
+}
+
+.push-title {
+  padding: calc(10px * var(--ui-scale)) calc(14px * var(--ui-scale));
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+}
+
+.push-cols {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 45fr 55fr;
+}
+
+.push-list,
+.push-files {
+  min-height: 0;
+  overflow-y: auto;
+  outline: none;
+}
+
+.push-list {
+  border-right: 1px solid var(--line);
+}
+
+.push-row {
+  padding: calc(4px * var(--ui-scale)) calc(12px * var(--ui-scale));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.push-row.sel {
+  background: color-mix(in srgb, var(--accent) 15%, var(--panel));
+}
+
+.push-list:focus .push-row.sel {
+  background: color-mix(in srgb, var(--accent) 28%, var(--panel));
+}
+
+.push-row.more,
+.push-row.empty {
+  color: var(--dim);
+  cursor: default;
+}
+
+.push-new {
+  margin-left: calc(6px * var(--ui-scale));
+  padding: 0 calc(5px * var(--ui-scale));
+  border-radius: 3px;
+  font-size: 0.85em;
+  color: var(--bg);
+  background: var(--working);
+}
+
+.push-node {
+  padding: calc(2px * var(--ui-scale)) calc(12px * var(--ui-scale));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.push-node.root {
+  color: var(--dim);
+}
+
+.push-node.dir {
+  cursor: pointer;
+}
+
+.push-node .caret {
+  display: inline-block;
+  width: calc(14px * var(--ui-scale));
+  color: var(--dim);
+}
+
+.push-node .count {
+  color: var(--dim);
+}
+
+.push-node.file {
+  padding-left: calc(14px * var(--ui-scale));
+}
+
+.push-node.st-added {
+  color: var(--git-added);
+}
+
+.push-node.st-modified {
+  color: var(--git-modified);
+}
+
+.push-node.st-deleted {
+  color: var(--git-deleted);
+}
+
+.push-node.st-renamed {
+  color: var(--git-renamed);
+}
+
+.push-foot {
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--ui-scale));
+  padding: calc(8px * var(--ui-scale)) calc(14px * var(--ui-scale));
+  border-top: 1px solid var(--line);
+}
+
+.push-foot label {
+  display: flex;
+  align-items: center;
+  gap: calc(6px * var(--ui-scale));
+}
+
+.push-gap {
+  flex: 1;
+}
+
 body.git-window #app {
   display: block;
 }
