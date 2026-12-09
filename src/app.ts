@@ -55,6 +55,7 @@ import {
   Tile,
   type TileAction,
   type TileState,
+  runningMark,
 } from "./tile";
 import { backgroundBox, choiceBox, confirmBox, newProjectBox, pickBox, progressToast, toast, toggleNoticeHistory, type BackgroundRow, type ProgressCard } from "./ui";
 import { bellHtml, notices } from "./notices";
@@ -973,7 +974,7 @@ export class App {
     const current = tiles[0]?.branch ?? null;
     const choice = (await pickBox(`Branch · ${name}`, branches, { current }))?.value;
     if (!choice || choice === current) return;
-    if (tiles.some((t) => t.state === "working" || t.state === "background")) {
+    if (tiles.some((t) => t.state === "working" || t.running !== null)) {
       const ok = await confirmBox(t("app.busyBranch", { name, branch: choice }), t("app.switch"));
       if (!ok) return;
     }
@@ -1607,7 +1608,7 @@ export class App {
       const tabs = tiles.map((t) => {
         const s = t.summary();
         const other = this.projectOf(t.key) !== shown ? " other" : "";
-        return `<button class="strip-tab state-${t.state}${t.key === this.fullscreen ? " sel" : ""}${other}${dragged(t.key)}" data-key="${escapeHtml(t.key)}" title="${escapeHtml(t.path)}" style="--proj: ${color(this.projectOf(t.key))}">${stateMark()}<b>${escapeHtml(s.name)}</b> <span class="dim">${escapeHtml(s.label)}</span>${stateTime(t)}${tabIndex(t)}</button>`;
+        return `<button class="strip-tab state-${t.state}${t.key === this.fullscreen ? " sel" : ""}${other}${dragged(t.key)}" data-key="${escapeHtml(t.key)}" title="${escapeHtml(t.path)}" style="--proj: ${color(this.projectOf(t.key))}">${stateMark()}<b>${escapeHtml(s.name)}</b> <span class="dim">${escapeHtml(s.label)}</span>${runningMark(t.running)}${stateTime(t)}${tabIndex(t)}</button>`;
       });
       this.strip.innerHTML = `<div class="strip-row">${tabs.join("")}${toggle}</div>`;
       return;
@@ -2514,9 +2515,10 @@ export class App {
   }
 
   /** What the tile of session `slug` shows of its state. */
-  private stateOf(slug: string): { state: TileState; since: number; about: string | null } {
+  private stateOf(slug: string): { state: TileState; since: number; about: string | null; running: string | null } {
     const shown = this.shown.get(slug);
-    return shown ? { state: shown.state, since: shown.since, about: shown.detail } : { state: "starting", since: 0, about: null };
+    if (!shown) return { state: "starting", since: 0, about: null, running: null };
+    return { state: shown.state, since: shown.since, about: shown.detail, running: shown.background > 0 ? (shown.running ?? "") : null };
   }
 
   /** The tile is looked at: what its session finished is no longer news. */
@@ -3002,7 +3004,7 @@ function tabIndex(t: Tile): string {
 
 /** A session's tab in a card showing tabs (and in the strip's second row): state, name and ⌘1–9. */
 function cardTab(t: Tile, sel: boolean, extra = ""): string {
-  return `<button class="card-tab state-${t.state}${sel ? " sel" : ""}${extra}" data-key="${escapeHtml(t.key)}" title="${escapeHtml(t.path)}">${stateMark()}<span class="card-tab-name">${escapeHtml(t.summary().label)}</span>${stateTime(t)}${tabIndex(t)}</button>`;
+  return `<button class="card-tab state-${t.state}${sel ? " sel" : ""}${extra}" data-key="${escapeHtml(t.key)}" title="${escapeHtml(t.path)}">${stateMark()}<span class="card-tab-name">${escapeHtml(t.summary().label)}</span>${runningMark(t.running)}${stateTime(t)}${tabIndex(t)}</button>`;
 }
 
 /** Where the pointer is along a row of tabs, counted in tabs (2.5: half way across the third). */

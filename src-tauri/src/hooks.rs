@@ -63,9 +63,11 @@ pub struct SessionState {
     pub message: Option<String>,
     /// One line on what the state is about: the tool and its input, or what Claude said last.
     pub detail: Option<String>,
-    /// What Claude left running when its turn ended (`Stop`): shells, agents.
-    /// The session is then not finished: Claude goes on when they end.
+    /// How much Claude left running when its turn ended (`Stop`): shells, agents.
+    /// Claude goes on by itself when they end.
     pub background: usize,
+    /// The first of them, named: "shell · gh run watch", and how many more.
+    pub running: Option<String>,
     /// The Claude Code conversation in the tile (⌘S shows it as open).
     pub session_id: Option<String>,
     /// What was typed (`UserPromptSubmit` only), for a name suggestion (tile_name.rs).
@@ -102,7 +104,8 @@ pub fn parse_state(slug: &str, text: &str) -> Option<SessionState> {
         ts: r.ts,
         message: field("message"),
         detail: detail(&event, &r.payload),
-        background: if event == "Stop" { background(&r.payload) } else { 0 },
+        background: if event == "Stop" { background_tasks(&r.payload).len() } else { 0 },
+        running: if event == "Stop" { running(&background_tasks(&r.payload)) } else { None },
         session_id: field("session_id"),
         prompt: (event == "UserPromptSubmit")
             .then(|| field("prompt"))
@@ -119,16 +122,28 @@ const DETAIL_CHARS: usize = 200;
 /// The fields of a tool's input that say what it is run on, the most telling first.
 const TOOL_ARGS: &[&str] = &["command", "file_path", "pattern", "url", "query", "description", "prompt"];
 
-fn background_tasks(payload: &serde_json::Value) -> &[serde_json::Value] {
-    payload.get("background_tasks").and_then(|v| v.as_array()).map_or(&[], Vec::as_slice)
+/// The kinds of background task that are the session's own work: each ends by itself and wakes
+/// Claude with its result. Anything else in the list only stands by (a watch an MCP server
+/// keeps on a page, a kind desk does not know) and may stay there for the session's whole life.
+const WORK: &[&str] = &["shell", "subagent", "workflow", "teammate", "cloud session", "MCP task"];
+
+/// A monitor is work when Claude set it on a command, and not when a server keeps it.
+fn works(task: &serde_json::Value) -> bool {
+    match task.get("type").and_then(|v| v.as_str()) {
+        Some("monitor") => task.get("command").is_some_and(|c| c.is_string()) && task.get("server").is_none(),
+        Some(kind) => WORK.contains(&kind),
+        None => false,
+    }
 }
 
-fn background(payload: &serde_json::Value) -> usize {
-    background_tasks(payload).len()
+/// What the turn leaves working, of all it leaves in `background_tasks`.
+fn background_tasks(payload: &serde_json::Value) -> Vec<&serde_json::Value> {
+    let all = payload.get("background_tasks").and_then(|v| v.as_array());
+    all.map_or_else(Vec::new, |tasks| tasks.iter().filter(|t| works(t)).collect())
 }
 
 /// What is left running, by its first task: "shell · gh run watch", and how many more.
-fn background_detail(tasks: &[serde_json::Value]) -> Option<String> {
+fn running(tasks: &[&serde_json::Value]) -> Option<String> {
     let first = tasks.first()?;
     let text = |k: &str| first.get(k).and_then(|v| v.as_str()).and_then(one_line);
     let about = text("command").or_else(|| text("description")).or_else(|| text("name"));
@@ -156,10 +171,6 @@ fn detail(event: &str, payload: &serde_json::Value) -> Option<String> {
                 Some(arg) => format!("{tool} · {arg}"),
                 None => tool.to_string(),
             }
-        }
-        // What still runs says more of the state than the words the turn ended with.
-        "Stop" if background(payload) > 0 => {
-            return background_detail(background_tasks(payload)).or_else(|| one_line(payload.get("last_assistant_message")?.as_str()?));
         }
         "Stop" => payload.get("last_assistant_message")?.as_str()?.to_string(),
         _ => return None,
@@ -342,19 +353,37 @@ mod tests {
     #[test]
     fn a_stop_counts_what_is_left_running() {
         let of = |text: &str| parse_state("p-1", text).unwrap().background;
-        assert_eq!(of(r#"{"event":"Stop","ts":1,"payload":{"background_tasks":[{"id":"a"},{"id":"b"}]}}"#), 2);
+        assert_eq!(of(r#"{"event":"Stop","ts":1,"payload":{"background_tasks":[{"type":"shell"},{"type":"subagent"}]}}"#), 2);
         assert_eq!(of(r#"{"event":"Stop","ts":1,"payload":{"background_tasks":[]}}"#), 0);
         assert_eq!(of(r#"{"event":"Stop","ts":1,"payload":{}}"#), 0);
-        let detail = |text: &str| parse_state("p-1", text).unwrap().detail;
+        let state = |text: &str| parse_state("p-1", text).unwrap();
+        let detail = |text: &str| state(text).running;
         let one = r#"{"event":"Stop","ts":1,"payload":{"last_assistant_message":"Deploy ruszył","background_tasks":[{"id":"t1","type":"shell","status":"running","description":"watch the run","command":"gh run watch 48308194905"}]}}"#;
         assert_eq!(detail(one).as_deref(), Some("shell · gh run watch 48308194905"));
+        // The turn's last words stay what the state is about.
+        assert_eq!(state(one).detail.as_deref(), Some("Deploy ruszył"));
         let two = r#"{"event":"Stop","ts":1,"payload":{"background_tasks":[{"type":"subagent","description":"Review the diff"},{"type":"shell","command":"sleep 9"}]}}"#;
         assert_eq!(detail(two).as_deref(), Some("subagent · Review the diff +1"));
-        // A task that says nothing of itself leaves the turn's last words.
-        let bare = r#"{"event":"Stop","ts":1,"payload":{"last_assistant_message":"Deploy ruszył","background_tasks":[{"id":"t1"}]}}"#;
-        assert_eq!(detail(bare).as_deref(), Some("Deploy ruszył"));
+        // A task that says only its kind is named by it.
+        let bare = r#"{"event":"Stop","ts":1,"payload":{"last_assistant_message":"Deploy ruszył","background_tasks":[{"id":"t1","type":"workflow"}]}}"#;
+        assert_eq!(detail(bare).as_deref(), Some("workflow"));
         // Only the end of a turn says what it leaves behind.
-        assert_eq!(of(r#"{"event":"PostToolUse","ts":1,"payload":{"background_tasks":[{"id":"a"}]}}"#), 0);
+        assert_eq!(of(r#"{"event":"PostToolUse","ts":1,"payload":{"background_tasks":[{"type":"shell"}]}}"#), 0);
+    }
+
+    #[test]
+    fn what_only_stands_by_is_not_left_running() {
+        let stop = |tasks: &str| parse_state("p-1", &format!(r#"{{"event":"Stop","ts":1,"payload":{{"last_assistant_message":"Gotowe","background_tasks":{tasks}}}}}"#)).unwrap();
+        // The watch Claude Code arms on a published artifact, as it comes; a watch a server keeps,
+        // a kind desk does not know, a task of no kind.
+        let idle = stop(r#"[{"id":"s9","type":"monitor","status":"running","description":"live updates for artifact https://claude.ai/artifact/x (auto-armed on publish)"},{"type":"monitor","server":"artifacts","tool":"watch"},{"type":"page watch"},{"id":"a"}]"#);
+        assert_eq!((idle.background, idle.running, idle.detail.as_deref()), (0, None, Some("Gotowe")));
+        // A monitor Claude set on a command is waited for.
+        let set = stop(r#"[{"type":"monitor","command":"gh run watch 1"}]"#);
+        assert_eq!((set.background, set.running.as_deref()), (1, Some("monitor · gh run watch 1")));
+        // What stands by is neither counted nor named beside what works.
+        let both = stop(r#"[{"type":"monitor","server":"artifacts"},{"type":"shell","command":"sleep 9"}]"#);
+        assert_eq!((both.background, both.running.as_deref()), (1, Some("shell · sleep 9")));
     }
 
     #[test]

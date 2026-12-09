@@ -461,6 +461,8 @@ export interface SessionState {
   detail: string | null;
   /** What Claude left running when its turn ended (`Stop`): shells, agents. */
   background: number;
+  /** The first of what was left running, named ("shell · gh run watch"), and how many more. */
+  running: string | null;
   /** The Claude Code conversation in the tile. */
   sessionId: string | null;
   /** What was typed (`UserPromptSubmit` only). */
