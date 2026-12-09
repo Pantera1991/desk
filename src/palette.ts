@@ -3,7 +3,7 @@
 // worktree nobody works in (merged ones are folded into one row per repo).
 // Shift with ↑↓ or a click marks a range of worktrees: Enter opens them all,
 // ⌘⌫ removes them all, Esc unmarks. With nothing typed, ← and → fold and
-// unfold a repo's worktrees and its group of merged ones.
+// unfold a repo's worktrees and its group of merged ones; with ⌘, all of them.
 // The rail on the left narrows the list to a view (⌃Tab goes through them);
 // in the worktree views ⌘⇧⌫ removes every merged worktree listed.
 import type { AgentInfo, GithubRepo, Project } from "./api";
@@ -593,6 +593,25 @@ export class Palette {
     this.moved = true;
   }
 
+  /**
+   * ⌘← and ⌘→ with nothing typed: ⌘← hides every repo's worktrees (the pick
+   * goes to the repo of the row it was on), ⌘→ shows them all, the merged
+   * groups unfolded too.
+   */
+  private foldAll(open: boolean): void {
+    const repos = new Set(this.all.flatMap((p) => p.worktreeOf ?? []));
+    if (open) {
+      this.collapsed.clear();
+      for (const path of repos) this.expanded.add(path);
+    } else {
+      this.expanded.clear();
+      for (const path of repos) this.collapsed.add(path);
+      const repo = this.shown[this.selected]?.parent;
+      if (repo) this.selected = Math.max(0, this.shown.findIndex((r) => !r.parent && r.project.path === repo.path));
+    }
+    this.moved = true;
+  }
+
   /** ⌘⌫: kill the session; without one, remove the worktree (or a repo's merged ones). */
   private removeKey(row: Row): void {
     const p = row.project;
@@ -647,6 +666,9 @@ export class Palette {
       this.selected = (this.selected - 1 + count) % count;
       this.moved = true;
       this.unmark();
+    } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && allKey(e) && !this.input.value.trim()) {
+      // With ⌘ the whole tree at once: every repo's worktrees and every merged group.
+      this.foldAll(e.key === "ArrowRight");
     } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !this.input.value.trim()) {
       // Nothing typed, so nothing for the caret to move over: the arrows fold the tree.
       this.foldKey(e.key === "ArrowRight");
@@ -721,6 +743,11 @@ export class Palette {
     else if (action === 1) this.ctx.addFolder();
     else this.ctx.chat(this.agent);
   }
+}
+
+/** ⌘ alone on macOS; elsewhere Ctrl⇧, as desk writes ⌘ there. */
+function allKey(e: KeyboardEvent): boolean {
+  return PLATFORM === "mac" ? e.metaKey && !e.shiftKey && !e.ctrlKey && !e.altKey : e.ctrlKey && e.shiftKey && !e.metaKey && !e.altKey;
 }
 
 /** Rows whose HTML differs between two drawings; null when their number changed (draw them all). */

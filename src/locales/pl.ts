@@ -587,6 +587,8 @@ export const pl = {
   "fixed.kill": "zabija sesję",
   "fixed.agent": "wybiera agenta",
   "fixed.view": "zmienia widok (z ⇧ wstecz)",
+  "fixed.fold": "zwija i rozwija worktree repo albo grupę scalonych (gdy nic nie jest wpisane)",
+  "fixed.foldAll": "zwija i rozwija wszystko naraz (gdy nic nie jest wpisane)",
   "fixed.removeMerged": "usuwa scalone worktree z listy (widoki worktree)",
   "fixed.save": "zapisz plik w edytorze",
   "reserved.copy": "kopiuj",

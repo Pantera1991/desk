@@ -843,6 +843,29 @@ describe("palette: ← and → fold the tree", () => {
     expect(shown()).toEqual(before);
   });
 
+  it("Ctrl⇧← hides every repo's worktrees and picks the repo, Ctrl⇧→ shows everything, merged groups too", async () => {
+    const w = world();
+    const wt = p("/h/wt/other-wt", 1, OTHER.path);
+    w.projects = [...w.projects, wt];
+    w.states[wt.path] = st(wt.path, { merged: false, ahead: 1 });
+    await opened(w);
+    down(1); // the dirty worktree of desk
+    const all = { ctrlKey: true, shiftKey: true };
+    expect(arrow("ArrowLeft", all)).toHaveBeenCalled();
+    expect(shown().slice(0, 2).map((r) => r.replace(/ ·.*/, ""))).toEqual(["> ▸ desk", "▸ other"]);
+    arrow("ArrowRight", all);
+    expect(shown().map((r) => r.match(/\b(desk|dirty|m1|m2|other-wt|other)\b/)?.[1] ?? (r.includes(t("palette.wtFold", { n: 2 })) ? "[m1,m2]" : "·")).slice(0, 7)).toEqual([
+      "desk",
+      "dirty",
+      "[m1,m2]",
+      "m1",
+      "m2",
+      "other",
+      "other-wt",
+    ]);
+    expect(shown()[0]).toMatch(/^> ▾ desk/);
+  });
+
   it("with a modifier key held, they do nothing to the tree", async () => {
     await opened(world());
     for (const held of ["shiftKey", "altKey", "metaKey", "ctrlKey"]) {

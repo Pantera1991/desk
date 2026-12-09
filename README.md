@@ -186,7 +186,7 @@ Zmieniają okno i terminale od razu.
 | ⌘O | opcje | | |
 | ⏻ | zamknij desk z dropdownu (z potwierdzeniem; skrót przypiszesz w Opcjach) | | |
 
-W palecie: ↵ otwiera, ⌘↵ włącza lub wyłącza autostart, ⌘⌫ zabija sesję, Tab wybiera agenta. ⇧↑ / ⇧↓ albo ⇧ z kliknięciem zaznacza kilka worktree: ↵ otwiera je wszystkie, ⌘⌫ usuwa je po jednym pytaniu, Esc odznacza. ← / → (gdy nic nie jest wpisane) zwijają i rozwijają worktree repo i grupę scalonych.
+W palecie: ↵ otwiera, ⌘↵ włącza lub wyłącza autostart, ⌘⌫ zabija sesję, Tab wybiera agenta. ⇧↑ / ⇧↓ albo ⇧ z kliknięciem zaznacza kilka worktree: ↵ otwiera je wszystkie, ⌘⌫ usuwa je po jednym pytaniu, Esc odznacza. ← / → (gdy nic nie jest wpisane) zwijają i rozwijają worktree repo i grupę scalonych, a ⌘← / ⌘→ wszystko naraz.
 Zwykłe Esc trafia do terminala, więc dalej przerywa Claude. desk zamyka się z menu (desk › Quit desk), a w dropdownie przyciskiem ⏻ na górnym pasku.
 ⌘⇧Q desk przejmuje, zanim zrobi to macOS, więc skrót nie wylogowuje z systemu.
 ⌃⌘F to w macOS zwykle pełny ekran okna: w desk szuka w terminalu, a pełny ekran zostaje w menu Window (bez skrótu) i pod zielonym przyciskiem okna.
