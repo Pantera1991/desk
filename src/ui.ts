@@ -361,6 +361,11 @@ function noticeStack(): HTMLElement {
     if (bar.classList.contains("notice-timer")) bar.closest(".notice")?.remove();
   });
   el.addEventListener("click", (e) => noticeClick(e));
+  // A card's buttons work without taking the focus: it stays where the keys
+  // were going (the palette's field, a terminal), so ↑↓ still move after ✕.
+  el.addEventListener("mousedown", (e) => {
+    if ((e.target as Element).closest("button")) e.preventDefault();
+  });
   document.body.appendChild(el);
   return el;
 }

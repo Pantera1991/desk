@@ -2,7 +2,8 @@
 // ⌘Enter toggles autostart, ⌘⌫ kills a running session or removes a git
 // worktree nobody works in (merged ones are folded into one row per repo).
 // Shift with ↑↓ or a click marks a range of worktrees: Enter opens them all,
-// ⌘⌫ removes them all, Esc unmarks.
+// ⌘⌫ removes them all, Esc unmarks. With nothing typed, ← and → fold and
+// unfold a repo's worktrees and its group of merged ones.
 // The rail on the left narrows the list to a view (⌃Tab goes through them);
 // in the worktree views ⌘⇧⌫ removes every merged worktree listed.
 import type { AgentInfo, GithubRepo, Project } from "./api";
@@ -109,6 +110,8 @@ export class Palette {
   private waitingGithub = false;
   /** Repos whose group of merged worktrees is expanded; until the palette closes. */
   private expanded = new Set<string>();
+  /** Repos whose worktrees are hidden (←); until the palette closes. */
+  private collapsed = new Set<string>();
   /** A removal is being confirmed: the palette's keys wait for the answer. */
   private asking = false;
   private agent = "claude";
@@ -212,6 +215,7 @@ export class Palette {
     this.el?.remove();
     this.el = null;
     this.expanded.clear();
+    this.collapsed.clear();
   }
 
   /** Branch, changes, merged or not and size of every worktree; the list follows as they come. */
@@ -308,7 +312,7 @@ export class Palette {
     const keep = this.moved ? this.rowKey(this.selected) : null;
     const store = this.ctx.worktrees;
     const facts = this.facts();
-    const fold = { state: (path: string) => store.state(path), busy: this.ctx.isBusy, expanded: this.expanded, now: Date.now() };
+    const fold = { state: (path: string) => store.state(path), busy: this.ctx.isBusy, expanded: this.expanded, collapsed: this.collapsed, now: Date.now() };
     let r = viewRows(this.view, this.all, q, fold, facts);
     // Nothing in the view is called that: look in all projects, and on GitHub.
     const wide = this.view === "all" || (!!q.trim() && !r.length);
@@ -440,7 +444,10 @@ export class Palette {
     // the right what is left to do in it, its tags, size and age. A worktree's
     // path only repeats the two names, so it is left out.
     const listed = row.parent && !row.loose && !this.input.value.trim();
-    const name = `${listed ? `<span class="wt">↳</span> ` : ""}${escapeHtml(p.name)}`;
+    // A repo with worktrees: ▾ while they show, ▸ and how many while ← hides them.
+    const tree = row.worktrees ? `<span class="wt">${row.collapsed ? "▸" : "▾"}</span> ` : "";
+    const hidden = row.collapsed ? `<span class="dim"> · ${t("palette.wtHidden", { n: row.worktrees ?? 0 })}</span>` : "";
+    const name = `${listed ? `<span class="wt">↳</span> ` : tree}${escapeHtml(p.name)}${hidden}`;
     const branch = row.state?.branch && !row.state.branch.endsWith(p.name) ? row.state.branch : "";
     const where = row.parent
       ? [row.parent && !listed ? `worktree ${row.parent.name}` : "", branch].filter(Boolean).join(" · ")
@@ -555,6 +562,37 @@ export class Palette {
     this.refresh();
   }
 
+  /**
+   * ← and → with nothing typed, like a tree: → unfolds the picked repo's
+   * worktrees or its merged group; ← folds them, and on a worktree folds what
+   * it is in (its group, else its repo) and picks that row.
+   */
+  private foldKey(open: boolean): void {
+    const row = this.shown[this.selected];
+    if (!row) return;
+    const repo = row.parent;
+    const repoRow = (path: string) => this.shown.findIndex((r) => !r.parent && r.project.path === path);
+    const hideRepo = (path: string) => {
+      this.collapsed.add(path);
+      this.selected = repoRow(path);
+    };
+    if (row.fold && repo) {
+      if (open) this.expanded.add(repo.path);
+      else if (!this.expanded.delete(repo.path)) hideRepo(repo.path);
+    } else if (!repo) {
+      if (!row.worktrees) return;
+      if (open) this.collapsed.delete(row.project.path);
+      else this.collapsed.add(row.project.path);
+    } else if (!open) {
+      const group = this.shown.find((r) => r.fold && r.expanded && r.parent?.path === repo.path);
+      if (group?.fold!.some((p) => p.path === row.project.path)) {
+        this.expanded.delete(repo.path);
+        this.selected = this.shown.indexOf(group);
+      } else hideRepo(repo.path);
+    }
+    this.moved = true;
+  }
+
   /** ⌘⌫: kill the session; without one, remove the worktree (or a repo's merged ones). */
   private removeKey(row: Row): void {
     const p = row.project;
@@ -609,6 +647,9 @@ export class Palette {
       this.selected = (this.selected - 1 + count) % count;
       this.moved = true;
       this.unmark();
+    } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !this.input.value.trim()) {
+      // Nothing typed, so nothing for the caret to move over: the arrows fold the tree.
+      this.foldKey(e.key === "ArrowRight");
     } else if (e.key === "Enter" && (PLATFORM === "mac" ? e.metaKey : e.ctrlKey)) {
       const row = this.shown[this.selected];
       if (row) this.ctx.toggleAutostart(row.project.path, this.agent);

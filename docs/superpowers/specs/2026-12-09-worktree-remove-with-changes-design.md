@@ -83,3 +83,11 @@ palety i toastu, kolejka przekazuje wybór i odróżnia odmowę ze zmianami.
 Odłożone (drobne): `git stash push` kończy się kodem 0 także bez zapisu („No local changes to save”), więc przy
 wyścigu toast może błędnie mówić o stashu; duże nieśledzone foldery (np. `.venv/`) trafiają do stasha w całości
 i zostają w obiektach repo głównego.
+
+## Odłączony HEAD z commitami spoza gałęzi
+
+Do tej pory desk odmawiał usunięcia worktree z odłączonym HEAD, którego commity nie leżą na żadnej gałęzi
+(„utwórz gałąź albo usuń go w terminalu”), zanim w ogóle doszło do wyboru, co zrobić ze zmianami. Teraz tuż przed
+`git worktree remove` (po wszystkich innych sprawdzeniach i po stashu) zakłada gałąź `desk/<folder>` na tym commicie;
+gdy nazwa jest zajęta, `desk/<folder>-<sha7>`. Okno uprzedza o tym, a toast mówi, na której gałęzi są commity.
+Odmowa z innego powodu nie zostawia takiej gałęzi.

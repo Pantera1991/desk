@@ -1066,7 +1066,7 @@ async fn project_size(path: String, skip: Vec<String>) -> Option<u64> {
 }
 
 #[tauri::command(async)]
-fn worktree_remove(path: String, expect_merged: bool, changes: worktrees::Changes, shown: Option<String>) -> Result<bool, worktrees::RemoveFailure> {
+fn worktree_remove(path: String, expect_merged: bool, changes: worktrees::Changes, shown: Option<String>) -> Result<worktrees::Removed, worktrees::RemoveFailure> {
     worktrees::remove(Path::new(&path), expect_merged, changes, shown.as_deref())
 }
 

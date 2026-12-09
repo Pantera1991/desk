@@ -159,7 +159,7 @@ function context(w: World): PaletteContext {
         await w.gates[path];
         w.removed.push([path, expectMerged]);
         w.projects = w.projects.filter((x) => x.path !== path);
-        return false;
+        return { stashed: false, branch: null };
       },
       removed: (path) => {
         w.forgotten.push(path);
@@ -253,7 +253,9 @@ describe("palette worktrees", () => {
   it("renders one group row for merged worktrees with their count and size", async () => {
     await opened(world());
     const rows = shown();
-    expect(rows.slice(0, 4).map((r) => r.replace(/^> /, "").split(" ")[0])).toEqual(["desk", "↳", "▸", "other"]);
+    // The repo with worktrees shows ▾ (they show), the group ▸ (folded).
+    expect(rows.slice(0, 4).map((r) => r.replace(/^> /, "").split(" ")[0])).toEqual(["▾", "↳", "▸", "other"]);
+    expect(rows[0]).toMatch(/^> ▾ desk/);
     expect(rows[2]).toContain(t("palette.wtFold", { n: 2 }));
     expect(rows[2]).toContain("2.0 KB");
     expect(rows.some((r) => r.includes("m1"))).toBe(false);
@@ -760,6 +762,102 @@ describe("palette: marking worktrees with Shift", () => {
     input.value = "m";
     input.fire("input", {});
     expect(marked()).toEqual([]);
+  });
+});
+
+describe("palette: ← and → fold the tree", () => {
+  const arrow = (k: "ArrowLeft" | "ArrowRight", over: Record<string, boolean> = {}) => {
+    const preventDefault = vi.fn();
+    input.fire("keydown", { key: k, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, preventDefault, ...over });
+    return preventDefault;
+  };
+  /** The rows by what they are: a project, a worktree, or the group of merged ones. */
+  const names = () =>
+    shown().map((r) => r.match(/\b(desk|dirty|m1|m2|other)\b/)?.[1] ?? (r.includes(t("palette.wtFold", { n: 2 })) ? "[m1,m2]" : "·"));
+  const TREE = ["desk", "dirty", "[m1,m2]", "other", "·", "·", "·"];
+
+  it("← on a repo hides its worktrees, → shows them again", async () => {
+    await opened(world());
+    expect(names()).toEqual(TREE);
+    expect(shown()[0]).toMatch(/^> ▾ desk/);
+    expect(arrow("ArrowLeft")).toHaveBeenCalled();
+    expect(names()).toEqual(["desk", "other", "·", "·", "·"]);
+    expect(shown()[0]).toMatch(/^> ▸ desk/);
+    expect(shown()[0]).toContain(t("palette.wtHidden", { n: 3 }));
+    arrow("ArrowRight");
+    expect(names()).toEqual(TREE);
+  });
+
+  it("← on a worktree hides its repo's worktrees and picks the repo", async () => {
+    await opened(world());
+    down(1);
+    arrow("ArrowLeft");
+    expect(names()).toEqual(["desk", "other", "·", "·", "·"]);
+    expect(shown()[0]).toMatch(/^> /);
+  });
+
+  it("→ unfolds the merged group, ← folds it again", async () => {
+    await opened(world());
+    down(2);
+    arrow("ArrowRight");
+    expect(names()).toEqual(["desk", "dirty", "[m1,m2]", "m1", "m2", "other", "·", "·", "·"]);
+    expect(shown()[2]).toMatch(/^> ▾/);
+    arrow("ArrowLeft");
+    expect(names()).toEqual(TREE);
+    expect(shown()[2]).toMatch(/^> ▸/);
+  });
+
+  it("← on a merged worktree folds its group and picks the group row", async () => {
+    await opened(world());
+    down(2);
+    arrow("ArrowRight");
+    down(1);
+    arrow("ArrowLeft");
+    expect(names()).toEqual(TREE);
+    expect(shown()[2]).toMatch(/^> ▸/);
+  });
+
+  it("← on a folded group hides the repo's worktrees", async () => {
+    await opened(world());
+    down(2);
+    arrow("ArrowLeft");
+    expect(names()).toEqual(["desk", "other", "·", "·", "·"]);
+    expect(shown()[0]).toMatch(/^> /);
+  });
+
+  it("→ where there is nothing to unfold changes nothing, and types nothing", async () => {
+    await opened(world());
+    down(3);
+    expect(arrow("ArrowRight")).toHaveBeenCalled();
+    expect(names()).toEqual(TREE);
+    expect(shown()[3]).toMatch(/^> /);
+  });
+
+  it("with a query, ← and → are left to the text", async () => {
+    await opened(world());
+    input.value = "d";
+    input.fire("input", {});
+    const before = shown();
+    expect(arrow("ArrowLeft")).not.toHaveBeenCalled();
+    expect(arrow("ArrowRight")).not.toHaveBeenCalled();
+    expect(shown()).toEqual(before);
+  });
+
+  it("with a modifier key held, they do nothing to the tree", async () => {
+    await opened(world());
+    for (const held of ["shiftKey", "altKey", "metaKey", "ctrlKey"]) {
+      expect(arrow("ArrowLeft", { [held]: true })).not.toHaveBeenCalled();
+      expect(names()).toEqual(TREE);
+    }
+  });
+
+  it("the next ⌘P starts with every repo open again", async () => {
+    const palette = await opened(world());
+    arrow("ArrowLeft");
+    key("Escape");
+    await palette.show();
+    await settle();
+    expect(names()).toEqual(TREE);
   });
 });
 

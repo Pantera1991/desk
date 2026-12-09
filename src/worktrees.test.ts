@@ -22,7 +22,7 @@ const st = (over: Partial<WorktreeState> = {}): WorktreeState => ({
 const item = (name: string, state?: WorktreeState, sizeBytes?: number): RemoveItem => ({ path: `/${name}`, name, state, sizeBytes });
 
 /** `io` for a RemovalQueue that records what happened; `gate` holds each removal until released. */
-function io(failing: Record<string, unknown> = {}, stashing: string[] = []) {
+function io(failing: Record<string, unknown> = {}, stashing: string[] = [], branches: Record<string, string> = {}) {
   const calls: [string, boolean][] = [];
   const modes: RemoveChanges[] = [];
   const shown: (string | null)[] = [];
@@ -59,7 +59,7 @@ function io(failing: Record<string, unknown> = {}, stashing: string[] = []) {
       await Promise.resolve();
       running--;
       if (failing[path]) throw failing[path];
-      return stashing.includes(path);
+      return { stashed: stashing.includes(path), branch: branches[path] ?? null };
     },
     removed: (path: string) => {
       gone.push(path);
@@ -138,6 +138,32 @@ describe("worktrees", () => {
     const q = removeQuestion([item("x", st({ merged: false, ahead: 3, detached: true, branch: "7da6c2f" }))], "desk");
     expect(q.message).not.toContain("Gałąź zostaje");
     expect(q.message).toContain("3");
+  });
+
+  it("a detached worktree says its commits stay on a new branch, not that it cannot go", () => {
+    const unmerged = removeQuestion([item("test-bundle", st({ merged: false, contained: false, ahead: 1, detached: true, branch: "fcc3c2a" }))], "desk");
+    expect(unmerged.message).toContain("zostaną na nowej gałęzi desk/test-bundle");
+    expect(unmerged.message).not.toContain("Zniknie tylko wtedy");
+    // The same changes are in the base, but not this commit: it is kept as well.
+    const picked = removeQuestion([item("test-bundle", st({ contained: false, detached: true, branch: "fcc3c2a" }))], "desk");
+    expect(picked.message).toContain("desk/test-bundle");
+    // Its commit is in the base: nothing to keep.
+    const inBase = removeQuestion([item("test-bundle", st({ detached: true, branch: "fcc3c2a" }))], "desk");
+    expect(inBase.message).not.toContain("desk/test-bundle");
+  });
+
+  it("says on which branch the commits of a removed detached worktree are", async () => {
+    const o = io({}, [], { "/a": "desk/a" });
+    new RemovalQueue(o).add([item("a", st({ detached: true, contained: false }))]);
+    await settle();
+    expect(o.toasts).toEqual([{ message: "Usunięto worktree a. Commity bez gałęzi zostały na: desk/a", error: false }]);
+  });
+
+  it("in a run, names every branch made for commits", async () => {
+    const o = io({}, ["/b"], { "/a": "desk/a", "/c": "desk/c" });
+    new RemovalQueue(o).add([item("a"), { ...item("b"), changes: "stash" }, item("c")]);
+    await settle();
+    expect(o.toasts[0].message).toBe("Usunięto worktree: 3. Zmiany odłożone do git stash: 1. Commity bez gałęzi zostały na: desk/a, desk/c");
   });
 
   it("question without a state says it could not check", () => {
