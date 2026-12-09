@@ -378,6 +378,8 @@ export interface SessionState {
   event: string;
   ts: number;
   message: string | null;
+  /** One line on what the state is about: the tool and its input, or what Claude said last. */
+  detail: string | null;
   /** The Claude Code conversation in the tile. */
   sessionId: string | null;
   /** What was typed (`UserPromptSubmit` only). */

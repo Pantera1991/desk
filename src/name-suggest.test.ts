@@ -8,6 +8,7 @@ const state = (over: Partial<SessionState> = {}): SessionState => ({
   event: "UserPromptSubmit",
   ts: 1,
   message: null,
+  detail: null,
   sessionId: "c1",
   prompt: "dodaj zegar do paska",
   transcript: "/t/c1.jsonl",

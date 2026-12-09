@@ -22,12 +22,13 @@ import { linkTarget, rowLinks, webLink, type Row } from "./links";
 import { agentLabel, keyOf, type Spec } from "./sessions";
 import { PromptPill, ScreenHold, hasDraft, pillSpot, promptAiOn, readPrompt, type PromptAiStatus } from "./prompt-pill";
 import { isShiftEnter, NEWLINE } from "./newline";
+import { timeHtml, type TileState } from "./tile-state";
 import { searchInTmux, TermSearch, TmuxSearch, XtermSearch } from "./term-search";
 
 /** Rows looked at above and below a hovered one for a wrapped path. */
 const LINK_ROWS = 4;
 
-export type TileState = Exclude<HookState, "exited"> | "shell" | "starting";
+export type { TileState } from "./tile-state";
 
 export type TileAction =
   | "close"
@@ -74,6 +75,11 @@ function stateLabel(state: TileState): string {
   return t(`state.${state}`);
 }
 
+/** The state in the header's chip: one word, the time next to it. */
+function chipLabel(state: TileState): string {
+  return state === "waiting" ? t("state.waitingShort") : stateLabel(state);
+}
+
 /** Tooltips of the header's buttons, by data-a. */
 const BUTTON_TITLES: Record<string, MessageKey> = {
   color: "tile.color",
@@ -100,6 +106,9 @@ export class Tile {
   ptyId: number | null = null;
   branch: string | null = null;
   state: TileState = "starting";
+  /** Unix seconds the state began (0: not known) and what it is about (tile-state.ts). */
+  since = 0;
+  about: string | null = null;
   index = 0;
   /** Shown inside a project card with other sessions: the card names the project. */
   grouped = false;
@@ -126,6 +135,8 @@ export class Tile {
   private body: HTMLElement;
   private title: HTMLElement;
   private badge: HTMLElement;
+  private chip: HTMLElement;
+  private why: HTMLElement;
   private resizeObs: ResizeObserver;
   private fitQueued = false;
   /** Folded to its header, which shows the last line of output. */
@@ -164,9 +175,11 @@ export class Tile {
     this.el.dataset.key = this.key;
     this.el.innerHTML = `
       <header>
+        <span class="chip" hidden></span>
         <span class="dot" data-a="color"></span>
         <span class="badge"></span>
         <span class="title"></span>
+        <span class="why"></span>
         <span class="peek"></span>
         <span class="actions">
           <button data-a="sub">+</button>
@@ -181,6 +194,8 @@ export class Tile {
       </header>
       <div class="term"></div>`;
     this.badge = this.el.querySelector(".badge")!;
+    this.chip = this.el.querySelector(".chip")!;
+    this.why = this.el.querySelector(".why")!;
     this.title = this.el.querySelector(".title")!;
     this.body = this.el.querySelector(".term")!;
     this.peek = this.el.querySelector(".peek")!;
@@ -632,16 +647,27 @@ export class Tile {
     }
   }
 
-  update(patch: { branch?: string | null; state?: TileState; index?: number; grouped?: boolean }): void {
+  update(patch: {
+    branch?: string | null;
+    state?: TileState;
+    since?: number;
+    about?: string | null;
+    index?: number;
+    grouped?: boolean;
+  }): void {
     const next = {
       branch: patch.branch === undefined ? this.branch : patch.branch,
       state: patch.state ?? this.state,
+      since: patch.since ?? this.since,
+      about: patch.about === undefined ? this.about : patch.about,
       index: patch.index ?? this.index,
       grouped: patch.grouped ?? this.grouped,
     };
     if (
       next.branch === this.branch &&
       next.state === this.state &&
+      next.since === this.since &&
+      next.about === this.about &&
       next.index === this.index &&
       next.grouped === this.grouped
     )
@@ -675,7 +701,9 @@ export class Tile {
    *  (a lane folded to a strip has no room to show it). */
   private setTip(): void {
     const last = this.minimized ? (this.peek.textContent ?? "") : "";
-    this.title.title = [`${this.agent} · ${this.path}`, last].filter(Boolean).join("\n");
+    // A folded tile has no room for what its state is about either.
+    const state = this.agent === "claude" ? [stateLabel(this.state), this.about].filter(Boolean).join(": ") : "";
+    this.title.title = [`${this.agent} · ${this.path}`, state, last].filter(Boolean).join("\n");
   }
 
   private queuePeek(): void {
@@ -740,9 +768,17 @@ export class Tile {
       this.branch && !this.grouped
         ? `<span class="branch" data-a="branch" title="${t("common.changeBranch")}">${escapeHtml(this.branch)}</span>`
         : "",
-      // Only Claude Code reports working/waiting/idle through desk's hooks.
-      this.agent === "claude" ? `<span class="state">${stateLabel(this.state)}</span>` : "",
     ].filter(Boolean);
+    // Only Claude Code reports working/waiting/idle through desk's hooks.
+    const claude = this.agent === "claude";
+    this.chip.hidden = !claude;
+    this.chip.innerHTML = claude
+      ? `<span class="st"></span><span class="chip-label">${escapeHtml(chipLabel(this.state))}</span>${timeHtml(this.state, this.since, Date.now() / 1000)}`
+      : "";
+    this.chip.title = stateLabel(this.state);
+    const about = claude ? (this.about ?? "") : "";
+    this.why.textContent = about;
+    this.why.title = about;
     if (!this.renaming) this.title.innerHTML = parts.join(`<span class="sep"> · </span>`);
     this.setTip();
   }

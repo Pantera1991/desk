@@ -9,6 +9,7 @@
   --working: #7ee787;
   --waiting: #e3b341;
   --idle: #6e7681;
+  --done: #56d4dd;
   --danger: #ff7b72;
   --model: #d2a8ff;
   --mono: "JetBrainsMono Nerd Font Mono", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
@@ -489,18 +490,15 @@ html.dragging-card .tile .term {
   text-overflow: ellipsis;
 }
 
-.card-tab .dot {
-  width: calc(6px * var(--ui-scale));
-  height: calc(6px * var(--ui-scale));
-  background: var(--idle);
+/* a session that finished behind a tab */
+.card-tab.state-done {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--done) 60%, var(--bg));
 }
 
-.card-tab.state-working .dot {
-  background: var(--working);
-}
-
-.card-tab.state-waiting .dot {
-  background: var(--waiting);
+.card-tab.sel.state-done {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--done) 60%, var(--bg)),
+    inset 0 -2px 0 var(--proj);
 }
 
 /* a session waiting behind a tab */
@@ -622,8 +620,10 @@ html.dragging-card .tile .term {
   opacity: 0.38;
 }
 
-/* A session waiting for you stays readable enough to see what it asks. */
-.tile.state-waiting:not(.active) .term {
+/* A session waiting for you stays readable enough to see what it asks, one
+   that finished to see what it says. */
+.tile.state-waiting:not(.active) .term,
+.tile.state-done:not(.active) .term {
   opacity: 0.7;
 }
 
@@ -676,7 +676,8 @@ html.dragging-card .tile .term {
 }
 
 .tile .title {
-  flex: 1;
+  /* its own width first: what the state is about (.why) gives way before it */
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1002,36 +1003,157 @@ html.dragging-card .tile .term {
   }
 }
 
-.tile .state::before {
-  content: "●";
-  /* inline-end: in a folded tile the header runs top to bottom */
-  margin-inline-end: 4px;
+/* ---- a session's state: the same mark on its tile, its tabs and its mini card ---- */
+.st {
+  flex: none;
 }
 
-.state-working .state {
-  color: var(--working);
-}
-
-.state-working .state::before {
-  animation: pulse 1.2s ease-in-out infinite;
-}
-
-.state-waiting .state {
-  color: var(--waiting);
-  font-weight: 700;
-}
-
-.state-idle .state,
-.state-starting .state {
+.st::before {
+  content: "○";
   color: var(--idle);
 }
 
-.state-shell .state {
+:is(.tile, .card-tab, .strip-tab, .mini).state-working .st::before {
+  content: "●";
+  color: var(--working);
+}
+
+:is(.tile, .card-tab, .strip-tab, .mini).state-waiting .st::before {
+  content: "▲";
+  color: var(--waiting);
+}
+
+:is(.tile, .card-tab, .strip-tab, .mini).state-done .st::before {
+  content: "✓";
+  color: var(--done);
+}
+
+/* how long the state has lasted */
+.st-time {
+  flex: none;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.mini .st-time {
+  margin-left: 4px;
+}
+
+/* The state leads the tile's header, always in the same place and the same
+   width, so a row of tiles reads down one column. */
+.tile .chip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: calc(5px * var(--ui-scale));
+  width: calc(132px * var(--ui-scale));
+  height: calc(14px * var(--ui-scale));
+  padding: 0 calc(6px * var(--ui-scale));
+  border-radius: 3px;
+  color: var(--idle);
+  box-shadow: inset 0 0 0 1px var(--line-hi);
+  overflow: hidden;
+}
+
+.tile .chip[hidden] {
+  display: none;
+}
+
+.tile .chip .chip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tile .chip .st::before,
+.tile .chip .st-time {
+  color: inherit;
+}
+
+.tile .chip .st-time {
+  margin-inline-start: auto;
+}
+
+.tile.state-working .chip {
+  color: var(--working);
+  background: color-mix(in srgb, var(--working) 13%, var(--bg));
+  box-shadow: none;
+  font-weight: 700;
+}
+
+.tile.state-working .chip .st {
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.tile.state-waiting .chip,
+.tile.state-done .chip {
+  color: var(--bg);
+  box-shadow: none;
+  font-weight: 700;
+}
+
+.tile.state-waiting .chip {
+  background: var(--waiting);
+}
+
+.tile.state-done .chip {
+  background: var(--done);
+}
+
+.tile .chip .st-time {
+  font-weight: 400;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tile.state-working .chip .st {
+    animation: none;
+  }
+}
+
+/* What the state is about (the tool at work, what is asked, what was said
+   last): the room the title leaves, given up before the title is. */
+.tile .why {
+  flex: 0 100 auto;
+  min-width: 0;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--dim);
 }
 
-.state-shell .state::before {
-  content: "○";
+.tile .why:empty,
+.tile.minimized .why {
+  display: none;
+}
+
+.tile.state-waiting .why {
+  color: var(--waiting);
+}
+
+.tile.state-done .why {
+  color: var(--fg);
+}
+
+/* A narrow tile keeps its name: the chip is its mark and its time, and what
+   the state is about stays in the tooltip. */
+.tile:not(.minimized) header {
+  container: tile-head / inline-size;
+}
+
+@container tile-head (max-width: 460px) {
+  .tile .chip {
+    width: auto;
+  }
+
+  .tile .chip .chip-label,
+  .tile .why {
+    display: none;
+  }
+}
+
+/* Finished while you were elsewhere: marked until you look at the tile. */
+.tile.state-done header {
+  background: color-mix(in srgb, var(--done) 9%, var(--bg));
 }
 
 /* Waiting shows in the header; the tile's edge is left to the project and the account. */
@@ -1153,17 +1275,22 @@ html.dragging-card .tile .term {
   margin-inline-end: 8px;
 }
 
-/* The dot turns with the letters, so it sits on their middle, a little apart. */
-.lane.folded .tile.minimized .state,
-.card-body.row > .tile.minimized .state {
-  text-orientation: sideways;
+/* The chip turns with the header and is its mark alone: the name needs the room. */
+.lane.folded .tile.minimized .chip,
+.card-body.row > .tile.minimized .chip {
+  width: calc(14px * var(--ui-scale));
+  height: calc(14px * var(--ui-scale));
+  padding: 0;
+  justify-content: center;
+  /* upright, like the tile's number */
+  writing-mode: horizontal-tb;
 }
 
-.lane.folded .tile.minimized .state::before,
-.card-body.row > .tile.minimized .state::before {
-  margin-inline-end: 6px;
-}
 
+.lane.folded .tile.minimized .chip .st-time,
+.card-body.row > .tile.minimized .chip .st-time,
+.lane.folded .tile.minimized .chip .chip-label,
+.card-body.row > .tile.minimized .chip .chip-label,
 .lane.folded .tile.minimized .peek,
 .lane.folded .tile.minimized .actions,
 .lane.folded .tile.minimized .branch,
@@ -1268,6 +1395,10 @@ html.dragging-card .tile .term {
 
 .c-working {
   color: var(--working);
+}
+
+.c-done {
+  color: var(--done);
 }
 
 .c-waiting {
@@ -2534,20 +2665,6 @@ button.danger {
   font-weight: 700;
 }
 
-.strip-tab .dot {
-  width: calc(6px * var(--ui-scale));
-  height: calc(6px * var(--ui-scale));
-  background: var(--idle);
-}
-
-.strip-tab.state-working .dot {
-  background: var(--working);
-}
-
-.strip-tab.state-waiting .dot {
-  background: var(--waiting);
-}
-
 .strip-idx {
   flex: none;
   margin-left: auto;
@@ -2691,24 +2808,13 @@ body.files-window #app {
   color: var(--proj, var(--fg));
 }
 
-.mini .dot {
-  width: calc(6px * var(--ui-scale));
-  height: calc(6px * var(--ui-scale));
-  flex: none;
-  border-radius: 50%;
-  background: var(--idle);
-}
-
-.mini.state-working .dot {
-  background: var(--working);
-}
-
 .mini.state-waiting {
   border-color: var(--waiting);
 }
 
-.mini.state-waiting .dot {
-  background: var(--waiting);
+/* finished while you were elsewhere */
+.mini.state-done {
+  border-color: var(--done);
 }
 
 .mini-state {

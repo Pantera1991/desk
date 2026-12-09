@@ -16,6 +16,8 @@ export const en: Messages = {
   // tiles and cards
   "state.working": "working",
   "state.waiting": "waiting for you",
+  "state.waitingShort": "waiting",
+  "state.done": "done",
   "state.idle": "idle",
   "state.shell": "shell",
   "state.starting": "starting",

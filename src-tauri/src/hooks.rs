@@ -61,6 +61,8 @@ pub struct SessionState {
     /// Unix seconds.
     pub ts: u64,
     pub message: Option<String>,
+    /// One line on what the state is about: the tool and its input, or what Claude said last.
+    pub detail: Option<String>,
     /// The Claude Code conversation in the tile (⌘S shows it as open).
     pub session_id: Option<String>,
     /// What was typed (`UserPromptSubmit` only), for a name suggestion (tile_name.rs).
@@ -96,6 +98,7 @@ pub fn parse_state(slug: &str, text: &str) -> Option<SessionState> {
         state,
         ts: r.ts,
         message: field("message"),
+        detail: detail(&event, &r.payload),
         session_id: field("session_id"),
         prompt: (event == "UserPromptSubmit")
             .then(|| field("prompt"))
@@ -104,6 +107,43 @@ pub fn parse_state(slug: &str, text: &str) -> Option<SessionState> {
         transcript: field("transcript_path"),
         event,
     })
+}
+
+/// How much of a line the tile's header may get.
+const DETAIL_CHARS: usize = 200;
+
+/// The fields of a tool's input that say what it is run on, the most telling first.
+const TOOL_ARGS: &[&str] = &["command", "file_path", "pattern", "url", "query", "description", "prompt"];
+
+fn detail(event: &str, payload: &serde_json::Value) -> Option<String> {
+    let text = match event {
+        "PostToolUse" | "PermissionRequest" => {
+            let tool = payload.get("tool_name")?.as_str()?;
+            let input = payload.get("tool_input");
+            let arg = TOOL_ARGS.iter().find_map(|k| {
+                let v = input?.get(k)?.as_str()?;
+                // A file by its name: the folder is the tile's own.
+                let v = if *k == "file_path" { v.rsplit(['/', '\\']).next().unwrap_or(v) } else { v };
+                one_line(v)
+            });
+            match arg {
+                Some(arg) => format!("{tool} · {arg}"),
+                None => tool.to_string(),
+            }
+        }
+        "Stop" => payload.get("last_assistant_message")?.as_str()?.to_string(),
+        _ => return None,
+    };
+    one_line(&text)
+}
+
+/// The first line with text, without Markdown's heading and emphasis marks around it.
+fn one_line(text: &str) -> Option<String> {
+    let line = text
+        .lines()
+        .map(|l| l.trim().trim_start_matches('#').trim_matches(|c: char| c == '*' || c == '_' || c.is_whitespace()))
+        .find(|l| !l.is_empty())?;
+    Some(line.chars().take(DETAIL_CHARS).collect())
 }
 
 pub fn read_state(path: &Path) -> Option<SessionState> {
@@ -267,6 +307,28 @@ mod tests {
         assert_eq!((s.prompt, s.transcript.as_deref()), (None, Some("/t/s.jsonl")));
         let long = serde_json::json!({ "event": "UserPromptSubmit", "payload": { "prompt": "ż".repeat(9000) } }).to_string();
         assert_eq!(parse_state("p-1", &long).unwrap().prompt.unwrap().chars().count(), PROMPT_CHARS);
+    }
+
+    #[test]
+    fn the_detail_names_the_tool_the_question_and_the_answer() {
+        let of = |text: &str| parse_state("p-1", text).unwrap().detail;
+        let tool = r#"{"event":"PostToolUse","ts":1,"payload":{"tool_name":"Bash","tool_input":{"command":"pnpm test\n  --run","description":"Run tests"}}}"#;
+        assert_eq!(of(tool).as_deref(), Some("Bash · pnpm test"));
+        let file = r#"{"event":"PostToolUse","ts":1,"payload":{"tool_name":"Edit","tool_input":{"file_path":"/Users/a/desk/src/app.ts","old_string":"x"}}}"#;
+        assert_eq!(of(file).as_deref(), Some("Edit · app.ts"));
+        let ask = r#"{"event":"PermissionRequest","ts":1,"payload":{"tool_name":"Bash","tool_input":{"command":"rm -rf dist"}}}"#;
+        assert_eq!(of(ask).as_deref(), Some("Bash · rm -rf dist"));
+        // A tool whose input says nothing in a line is still named.
+        let bare = r#"{"event":"PostToolUse","ts":1,"payload":{"tool_name":"TodoWrite","tool_input":{"todos":[]}}}"#;
+        assert_eq!(of(bare).as_deref(), Some("TodoWrite"));
+        let stop = r#"{"event":"Stop","ts":1,"payload":{"last_assistant_message":"\n## **Gotowe**\n\n14 testów przechodzi."}}"#;
+        assert_eq!(of(stop).as_deref(), Some("Gotowe"));
+        // Nothing to say: no tool, an empty answer, an event about neither.
+        assert_eq!(of(r#"{"event":"PostToolUse","ts":1,"payload":{}}"#), None);
+        assert_eq!(of(r#"{"event":"Stop","ts":1,"payload":{"last_assistant_message":" \n"}}"#), None);
+        assert_eq!(of(r#"{"event":"UserPromptSubmit","ts":1,"payload":{"tool_name":"Bash"}}"#), None);
+        let long = serde_json::json!({ "event": "Stop", "payload": { "last_assistant_message": "ż".repeat(900) } }).to_string();
+        assert_eq!(of(&long).unwrap().chars().count(), DETAIL_CHARS);
     }
 
     #[test]

@@ -15,6 +15,8 @@ export const pl = {
   // tiles and cards
   "state.working": "pracuje",
   "state.waiting": "czeka na ciebie",
+  "state.waitingShort": "czeka",
+  "state.done": "gotowe",
   "state.idle": "bezczynna",
   "state.shell": "shell",
   "state.starting": "start",
