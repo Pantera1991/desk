@@ -1507,6 +1507,168 @@ html.dragging-card .tile .term {
   cursor: default;
 }
 
+/* ⌘P: the views on a rail beside the list. A fixed height: the window does
+   not jump from view to view. */
+.palette.views {
+  /* The rail's width on top of what the list had, and room for a worktree's whole line. */
+  width: min(calc(1080px * var(--ui-scale)), 94vw);
+  height: 78vh;
+  max-height: 78vh;
+}
+
+.palette .views-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  border-top: 1px solid var(--line);
+}
+
+.palette .views-rail {
+  flex: none;
+  width: calc(190px * var(--ui-scale));
+  padding: calc(6px * var(--ui-scale)) 0;
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+  user-select: none;
+}
+
+.palette .views-rail .view {
+  display: flex;
+  gap: 8px;
+  padding: calc(4px * var(--ui-scale)) calc(12px * var(--ui-scale));
+  color: color-mix(in srgb, var(--fg) 80%, var(--panel));
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.palette .views-rail .view .n {
+  color: var(--dim);
+}
+
+.palette .views-rail .view {
+  align-items: center;
+}
+
+.palette .views-rail .view .icon {
+  flex: none;
+  width: calc(12px * var(--ui-scale));
+  height: calc(12px * var(--ui-scale));
+  color: var(--dim);
+}
+
+.palette .views-rail .view.on .icon {
+  color: var(--accent);
+}
+
+.palette .views-rail .view.on .n {
+  color: var(--fg);
+}
+
+.palette .views-rail .view:hover {
+  color: var(--fg);
+}
+
+.palette .views-rail .view.on {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--accent) 15%, var(--panel));
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.palette .views-rail .view .n {
+  margin-left: auto;
+}
+
+.palette .views-rail .sep {
+  margin: calc(6px * var(--ui-scale)) calc(12px * var(--ui-scale)) calc(2px * var(--ui-scale));
+  color: var(--dim);
+  font-size: calc(10px * var(--ui-scale));
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.palette .views-pane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.palette .views-head {
+  flex: none;
+  display: flex;
+  gap: 10px;
+  padding: calc(6px * var(--ui-scale)) calc(12px * var(--ui-scale));
+  border-bottom: 1px solid var(--line);
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+.palette .views-head .about {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.palette.views .list {
+  flex: 1;
+  border-top: none;
+}
+
+/* Beside the rail a row has less room: once the path is gone a long name is
+   cut, not written over the tags. */
+.palette.views .row .name {
+  min-width: calc(150px * var(--ui-scale));
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.palette.views .row .tag,
+.palette.views .row .opens {
+  flex: none;
+}
+
+/* What is left to do in a worktree (changes, commits not merged): the one
+   thing on its line that asks for attention. */
+.palette .row .todo {
+  flex: none;
+  color: color-mix(in srgb, var(--waiting) 80%, var(--panel));
+}
+
+/* Sizes one under another, so the big ones stand out. */
+.palette .row .size {
+  flex: none;
+  width: calc(64px * var(--ui-scale));
+  text-align: right;
+  color: color-mix(in srgb, var(--fg) 72%, var(--panel));
+}
+
+/* The foot: the keys keep their own height and their labels stay on one
+   line; a long list of agents wraps inside its own part instead. */
+.palette.views footer {
+  align-items: center;
+  white-space: nowrap;
+}
+
+.palette.views footer kbd {
+  flex: none;
+}
+
+.palette.views footer .agent-pick {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+}
+
+/* Says why the list is what it is: not a row to pick. */
+.palette .row.note {
+  color: var(--dim);
+  cursor: default;
+}
+
+.palette .row .opens {
+  color: var(--dim);
+}
+
 /* ⌘S: saved conversations on top, under their name */
 .palette.conversations .section {
   padding: calc(6px * var(--ui-scale)) calc(12px * var(--ui-scale)) calc(2px * var(--ui-scale));
@@ -1768,15 +1930,17 @@ html.dragging-card .tile .term {
   color: color-mix(in srgb, var(--fg) 72%, var(--panel));
 }
 
-/* A GitHub repo: the same empty ring as a repo not cloned yet. */
+/* A GitHub repo: GitHub's own mark, like the GitHub view on the rail. */
 .palette .row .origin.gh::before {
   content: "";
   display: inline-block;
-  width: calc(7px * var(--ui-scale));
-  height: calc(7px * var(--ui-scale));
+  width: calc(11px * var(--ui-scale));
+  height: calc(11px * var(--ui-scale));
   margin-right: calc(6px * var(--ui-scale));
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1px var(--dim);
+  vertical-align: calc(-1.5px * var(--ui-scale));
+  background: var(--dim);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
 /* Git with no remote: what an empty project made instead of a clone looks like. */
