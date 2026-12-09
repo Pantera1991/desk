@@ -1,6 +1,8 @@
 // ⌘P project palette: search, Tab picks the agent, Enter opens a tile,
 // ⌘Enter toggles autostart, ⌘⌫ kills a running session or removes a git
 // worktree nobody works in (merged ones are folded into one row per repo).
+// Shift with ↑↓ or a click marks a range of worktrees: Enter opens them all,
+// ⌘⌫ removes them all, Esc unmarks.
 import type { AgentInfo, GithubRepo, Project } from "./api";
 import { exactRepo, matchRepos, repoName } from "./github";
 import { t } from "./i18n";
@@ -9,7 +11,7 @@ import { ago, repoPaths, rows, shortPath, type Row } from "./projects";
 import { escapeHtml } from "./tile";
 import { choiceBox, toast } from "./ui";
 import { formatSize } from "./upload-view";
-import { removeQuestion, worktreeLabel, worktreeMeta, type RemovalQueue, type WorktreeStore } from "./worktrees";
+import { confirmRemoval, worktreeLabel, worktreeMeta, type RemovalQueue, type RemoveKind, type WorktreeStore } from "./worktrees";
 import { keysIn } from "./keys";
 import { PLATFORM, shortcut } from "./platform";
 import type { ProjectSizes } from "./project-size";
@@ -75,6 +77,10 @@ export class Palette {
   /** A removal is being confirmed: the palette's keys wait for the answer. */
   private asking = false;
   private agent = "claude";
+  /** Worktrees marked with Shift (↑↓ or a click), by path. */
+  private marked = new Set<string>();
+  /** The row the marked range starts from (a rowKey); null until Shift marks. */
+  private anchor: string | null = null;
   /** The rows as last drawn: a refresh redraws only the ones that changed. */
   private drawn: string[] = [];
   /** The query and row the list last scrolled to; sizes coming in do not scroll it again. */
@@ -95,7 +101,7 @@ export class Palette {
       <div class="dialog palette">
         <input type="text" spellcheck="false" autocomplete="off" />
         <div class="list"></div>
-        <footer><span class="agent-pick"></span><kbd>↵</kbd> ${t("palette.open")} <kbd>${shortcut("⌘↵")}</kbd> ${t("palette.autostart")} <kbd>${shortcut("⌘⌫")}</kbd> ${t("palette.kill")} <kbd>esc</kbd> ${t("common.close")}</footer>
+        <footer><span class="agent-pick"></span><span class="marks"></span><kbd>↵</kbd> ${t("palette.open")} <kbd>${shortcut("⌘↵")}</kbd> ${t("palette.autostart")} <kbd>${shortcut("⌘⌫")}</kbd> ${t("palette.kill")} <kbd>esc</kbd> <span class="esc-label">${t("common.close")}</span></footer>
       </div>`;
     this.input = this.el.querySelector("input")!;
     this.list = this.el.querySelector(".list")!;
@@ -104,18 +110,30 @@ export class Palette {
     this.selected = 0;
     this.moved = false;
     this.waitingGithub = false;
+    this.unmark();
     this.input.addEventListener("input", () => {
       this.selected = 0;
       this.moved = false;
+      // Other rows now: a range of the old ones means nothing.
+      this.unmark();
       this.refresh();
     });
     this.input.addEventListener("keydown", (e) => this.onKey(e));
     this.el.addEventListener("mousedown", (e) => {
       if (e.target === this.el) this.close();
     });
+    // Shift on the button would select the list's text instead of rows.
+    this.list.addEventListener("mousedown", (e) => {
+      if ((e as MouseEvent).shiftKey) e.preventDefault();
+    });
     this.list.addEventListener("click", (e) => {
       const row = (e.target as HTMLElement).closest<HTMLElement>("[data-i]");
       if (!row) return;
+      if ((e as MouseEvent).shiftKey) {
+        this.markTo(Number(row.dataset.i));
+        this.refresh();
+        return;
+      }
       this.selected = Number(row.dataset.i);
       this.moved = true;
       void this.activate();
@@ -190,6 +208,9 @@ export class Palette {
     const store = this.ctx.worktrees;
     const r = rows(this.all, q, { state: (path) => store.state(path), busy: this.ctx.isBusy, expanded: this.expanded, now: Date.now() });
     this.shown = r.slice(0, MAX_ROWS);
+    // Only rows on the list stay marked (a folded group hides its worktrees).
+    const listed = new Set(this.shown.filter(markable).map((row) => row.project.path));
+    for (const path of this.marked) if (!listed.has(path)) this.marked.delete(path);
     // Not offered to clone: a repo a project already comes from, or one whose name a folder has.
     const local = new Set(this.all.map((p) => p.name.toLowerCase()));
     const cloned = new Set(this.all.flatMap((p) => repoKeys(p.remotes)));
@@ -222,6 +243,9 @@ export class Palette {
           `<span class="${a.id === this.agent ? "on" : ""}"${a.installed ? "" : ` title="${t("common.installsOnOpen")}"`}>${escapeHtml(a.id)}${a.installed ? "" : " ↓"}</span>`,
       )
       .join(" ")}`;
+    this.el.querySelector(".marks")!.textContent = this.marked.size ? t("palette.marked", { n: this.marked.size }) : "";
+    // The first Esc unmarks: the footer says so while something is marked.
+    this.el.querySelector(".esc-label")!.textContent = t(this.marked.size ? "palette.unmark" : "common.close");
     this.draw(items);
     // Only a new query or a new pick scrolls: a size coming in leaves the list where the mouse put it.
     const at = `${q}\n${lit < 0 ? "" : this.rowKey(lit)}`;
@@ -306,7 +330,8 @@ export class Palette {
     // A project's own row: how much it takes and where it comes from.
     const size = row.parent ? "" : this.sizeNote(p);
     const origin = row.parent ? "" : this.originHtml(p);
-    return `<div class="row ${i === this.selected ? "sel" : ""} ${row.parent ? "child" : ""}" data-i="${i}">
+    const mark = this.marked.has(p.path) ? "marked" : "";
+    return `<div class="row ${i === this.selected ? "sel" : ""} ${row.parent ? "child" : ""} ${mark}" data-i="${i}">
       <span class="dot" style="background:${this.ctx.color(p.path)}"></span>
       <span class="name">${name}${parent}${size}</span>
       <span class="path">${escapeHtml(shortPath(p.path, this.ctx.home()))}</span>
@@ -357,29 +382,74 @@ export class Palette {
       ${repo.private ? `<span class="tag">${t("common.private")}</span>` : ""}<span class="tag gh">GitHub</span></div>`;
   }
 
+  /**
+   * Shift with ↑↓ or a click: the pick moves to row `to`, and the worktrees
+   * from the range's start (the row picked when Shift began) to it are marked.
+   */
+  private markTo(to: number): void {
+    let from = this.anchor === null ? -1 : this.indexOf(this.anchor);
+    if (from < 0) {
+      this.anchor = this.rowKey(this.selected);
+      from = this.selected;
+    }
+    this.selected = to;
+    this.moved = true;
+    const [lo, hi] = from < to ? [from, to] : [to, from];
+    this.marked = new Set(this.shown.slice(lo, hi + 1).filter(markable).map((row) => row.project.path));
+  }
+
+  private unmark(): void {
+    this.marked.clear();
+    this.anchor = null;
+  }
+
+  /** The marked worktrees, as the list orders them. */
+  private markedProjects(): Project[] {
+    return this.shown.filter((row) => markable(row) && this.marked.has(row.project.path)).map((row) => row.project);
+  }
+
+  /** ↵ with worktrees marked: a tile for each (none for one on its way out). */
+  private openMarked(): void {
+    const paths = this.markedProjects()
+      .map((p) => p.path)
+      .filter((path) => !this.ctx.removals.has(path));
+    this.close();
+    for (const path of paths) this.ctx.open(path, this.agent);
+  }
+
+  /** ⌘⌫ with worktrees marked: one question about them all; one with a session is left out. */
+  private async removeMarked(): Promise<void> {
+    const list = this.markedProjects().filter((p) => !this.ctx.removals.has(p.path));
+    const busy = list.filter((p) => this.ctx.isBusy(p.path));
+    if (busy.length) toast(t("palette.wtBusySome", { names: busy.map((p) => p.name).join(", ") }), { kind: "warn" });
+    const free = list.filter((p) => !busy.includes(p));
+    await this.askToRemove(free, "", "marked");
+    // What went to the queue is unmarked; after Esc in the dialog the marks stay.
+    for (const p of free) if (this.ctx.removals.has(p.path)) this.marked.delete(p.path);
+    if (!this.marked.size) this.anchor = null;
+    this.refresh();
+  }
+
   /** ⌘⌫: kill the session; without one, remove the worktree (or a repo's merged ones). */
   private removeKey(row: Row): void {
     const p = row.project;
     const queued = (x: Project) => this.ctx.removals.has(x.path);
-    if (row.fold) void this.askToRemove(row.fold.filter((x) => !queued(x)), row.parent?.name ?? "", true);
+    if (row.fold) void this.askToRemove(row.fold.filter((x) => !queued(x)), row.parent?.name ?? "", "merged");
     else if (this.ctx.isRunning(p.path, this.agent)) this.ctx.kill(p.path, this.agent);
     else if (!p.worktreeOf || queued(p)) return;
     else if (this.ctx.isBusy(p.path)) toast(t("palette.wtBusy"), { kind: "warn" });
-    else void this.askToRemove([p], row.parent?.name ?? "", false);
+    else void this.askToRemove([p], row.parent?.name ?? "", "one");
   }
 
   /**
    * Asks, then hands the worktrees to the queue and returns: deleting can
    * take minutes, and the palette stays usable (more can be queued) meanwhile.
    */
-  private async askToRemove(list: Project[], parentName: string, group: boolean): Promise<void> {
+  private async askToRemove(list: Project[], parentName: string, kind: RemoveKind): Promise<void> {
     if (!list.length) return;
-    const store = this.ctx.worktrees;
-    const items = list.map((p) => ({ path: p.path, name: p.name, state: store.state(p.path), sizeBytes: store.size(p.path) }));
-    const q = removeQuestion(items, parentName, group);
     this.asking = true;
-    const answer = await choiceBox(q.message, t("palette.wtRemoveOk"), { details: q.details, warning: q.warning }).finally(() => (this.asking = false));
-    if (answer === "ok") this.ctx.removals.add(items);
+    const ctx = { store: this.ctx.worktrees, removals: this.ctx.removals, ask: choiceBox, stillAsking: () => this.el !== null };
+    await confirmRemoval(ctx, list, parentName, kind).finally(() => (this.asking = false));
     if (!this.el) return;
     this.input.focus();
     this.refresh();
@@ -392,25 +462,33 @@ export class Palette {
       const ids = this.ctx.agents().filter(usable).map((a) => a.id);
       const i = ids.indexOf(this.agent);
       this.agent = ids[(i + (e.shiftKey ? ids.length - 1 : 1)) % ids.length] ?? "claude";
+    } else if (e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      // A range does not wrap around: it stops at the first and the last row.
+      this.markTo(Math.min(Math.max(this.selected + (e.key === "ArrowDown" ? 1 : -1), 0), count - 1));
     } else if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) {
       this.selected = (this.selected + 1) % count;
       this.moved = true;
+      this.unmark();
     } else if (e.key === "ArrowUp" || (e.ctrlKey && e.key === "p")) {
       this.selected = (this.selected - 1 + count) % count;
       this.moved = true;
+      this.unmark();
     } else if (e.key === "Enter" && (PLATFORM === "mac" ? e.metaKey : e.ctrlKey)) {
       const row = this.shown[this.selected];
       if (row) this.ctx.toggleAutostart(row.project.path, this.agent);
     } else if (e.key === "Backspace" && (PLATFORM === "mac" ? e.metaKey : e.ctrlKey)) {
       const row = this.shown[this.selected];
-      if (row) this.removeKey(row);
+      if (this.marked.size) void this.removeMarked();
+      else if (row) this.removeKey(row);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      void this.activate();
+      if (this.marked.size) this.openMarked();
+      else void this.activate();
       return;
     } else if (e.key === "Escape") {
-      this.close();
-      return;
+      // The first Esc unmarks; the palette closes on the next.
+      if (!this.marked.size) return this.close();
+      this.unmark();
     } else {
       return;
     }
@@ -478,6 +556,11 @@ function inside(w: Project, p: Project): boolean {
 
 function removing(): string {
   return `<span class="tag removing">${t("palette.tagRemoving")}</span>`;
+}
+
+/** A worktree's own row: what Shift can mark (not a repo, a folded group, GitHub or an action). */
+function markable(row: Row): boolean {
+  return !row.fold && !!row.project.worktreeOf;
 }
 
 /** Installed, or a built-in desk installs on first use. */

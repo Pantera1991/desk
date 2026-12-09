@@ -26,6 +26,10 @@ export interface WorktreeState {
   detached: boolean;
   /** Changed or untracked paths. */
   dirty: number;
+  /** The first 10 of them as `git status --porcelain` names them ("M src/a.ts", "?? notes.md"). */
+  changes: string[];
+  /** Stands for all of them; a removal dropping the changes passes it back as `shown`. */
+  changesId: string;
   /** Every commit is already in a base branch (main, master, develop). */
   merged: boolean;
   /** Its commits themselves are in a base branch (not only the same changes): the branch can go with it. */
@@ -36,6 +40,17 @@ export interface WorktreeState {
   base: string | null;
   /** Ignored files and folders, as git names them ("src-tauri/target/", ".env"). */
   ignored: string[];
+}
+
+/** What a worktree removal does with changed or untracked files: refuse, put them in `git stash`, or drop them. */
+export type RemoveChanges = "refuse" | "stash" | "discard";
+
+/** Why a worktree was not removed. `changed`: its changes stood in the way; the state git saw then. */
+export interface RemoveFailure {
+  message: string;
+  changed: WorktreeState | null;
+  /** The changes went to git stash before the removal failed. */
+  stashed: boolean;
 }
 
 /** Which tags a push carries: none, all, or those on the pushed commits. */
@@ -931,8 +946,14 @@ export const api = {
   worktreeSize: (path: string) => invoke<number | null>("worktree_size", { path }),
   /** Bytes a project folder takes, without the folders in `skip`; null when the count took too long. */
   projectSize: (path: string, skip: string[]) => invoke<number | null>("project_size", { path, skip }),
-  /** `git worktree remove`, never forced. `expectMerged`: refuse when it is no longer merged. */
-  worktreeRemove: (path: string, expectMerged: boolean) => invoke<void>("worktree_remove", { path, expectMerged }),
+  /**
+   * `git worktree remove`; `changes` says what happens to changed files (`--force` only for "discard").
+   * `expectMerged`: refuse when it is no longer merged. `shown`: the `changesId` the dialog showed;
+   * "discard" refuses when the changes are no longer those. True when the changes went to `git stash`.
+   * Rejects with a RemoveFailure.
+   */
+  worktreeRemove: (path: string, expectMerged: boolean, changes: RemoveChanges, shown: string | null) =>
+    invoke<boolean>("worktree_remove", { path, expectMerged, changes, shown }),
   /** The git window: branches, tags, HEAD. Rejects with a plain string. */
   gitRefs: (path: string) => invoke<RepoRefs>("git_refs", { path }),
   /** The git window: one page of the log from `skip`. Rejects with a plain string. */

@@ -43,6 +43,8 @@ function fakeEl() {
 
 let input: ReturnType<typeof fakeEl>;
 let list: ReturnType<typeof fakeEl>;
+/** The footer's word after esc. */
+let escLabel: ReturnType<typeof fakeEl> & { textContent?: string };
 
 const p = (path: string, daysAgo: number, worktreeOf: string | null = null): Project => ({
   path,
@@ -59,6 +61,8 @@ const st = (path: string, over: Partial<WorktreeState> = {}): WorktreeState => (
   branch: "feat/x",
   detached: false,
   dirty: 0,
+  changes: [],
+  changesId: "",
   merged: true,
   contained: true,
   ahead: 0,
@@ -79,6 +83,7 @@ interface World {
   running: Set<string>;
   busy: Set<string>;
   killed: string[];
+  opened: string[];
   removed: [string, boolean][];
   forgotten: string[];
   loads: number;
@@ -105,6 +110,7 @@ function world(): World {
     running: new Set(),
     busy: new Set(),
     killed: [],
+    opened: [],
     removed: [],
     forgotten: [],
     loads: 0,
@@ -125,7 +131,7 @@ function context(w: World): PaletteContext {
     isRunning: (path) => w.running.has(path),
     isAutostart: () => false,
     color: () => "#fff",
-    open: () => {},
+    open: (path) => void w.opened.push(path),
     toggleAutostart: () => {},
     kill: (path) => void w.killed.push(path),
     addFolder: () => {},
@@ -149,6 +155,7 @@ function context(w: World): PaletteContext {
         await w.gates[path];
         w.removed.push([path, expectMerged]);
         w.projects = w.projects.filter((x) => x.path !== path);
+        return false;
       },
       removed: (path) => {
         w.forgotten.push(path);
@@ -207,8 +214,9 @@ beforeEach(() => {
   input = fakeEl();
   list = fakeEl();
   const pick = fakeEl();
+  escLabel = fakeEl();
   const root = fakeEl();
-  root.querySelector = (sel) => (sel === "input" ? input : sel === ".list" ? list : pick);
+  root.querySelector = (sel) => (sel === "input" ? input : sel === ".list" ? list : sel === ".esc-label" ? escLabel : pick);
   vi.stubGlobal("document", { createElement: () => root, body: { appendChild() {} }, documentElement: {} });
   choiceBox.mockReset();
   toast.mockReset();
@@ -567,6 +575,184 @@ describe("palette worktrees", () => {
     release();
     await settle();
     expect(palette.isOpen).toBe(false);
+  });
+});
+
+describe("palette: marking worktrees with Shift", () => {
+  /** Three worktrees of desk, each a row of its own (none merged): desk, m1, m2, dirty, other. */
+  function three(): World {
+    const w = world();
+    w.states[M1.path] = st(M1.path, { branch: "feat/m1", merged: false, ahead: 1 });
+    w.states[M2.path] = st(M2.path, { branch: "feat/m2", merged: false, ahead: 1 });
+    return w;
+  }
+  const shift = (k: string) => input.fire("keydown", { key: k, metaKey: false, ctrlKey: false, shiftKey: true, preventDefault() {} });
+  const click = (i: number, shiftKey = false) => list.fire("click", { target: { closest: () => ({ dataset: { i: String(i) } }) }, shiftKey });
+  /** Indexes of the marked rows. */
+  const marked = () =>
+    list.innerHTML
+      .split('<div class="row')
+      .slice(1)
+      .flatMap((html, i) => (/^[^>]*\bmarked\b/.test(html) ? [i] : []));
+
+  it("the rows these tests walk", async () => {
+    await opened(three());
+    expect(shown().map((r) => r.match(/\b(desk|m1|m2|dirty|other)\b/)?.[1])).toEqual(["desk", "m1", "m2", "dirty", "other", undefined, undefined, undefined]);
+  });
+
+  it("Shift+↓ marks the worktrees from the picked row down, not the repo's own row", async () => {
+    await opened(three());
+    shift("ArrowDown");
+    shift("ArrowDown");
+    expect(marked()).toEqual([1, 2]);
+    expect(shown()[2]).toMatch(/^> /);
+  });
+
+  it("Shift+↑ marks upwards, and turning back shrinks the range", async () => {
+    await opened(three());
+    down(3);
+    shift("ArrowUp");
+    shift("ArrowUp");
+    expect(marked()).toEqual([1, 2, 3]);
+    shift("ArrowDown");
+    expect(marked()).toEqual([2, 3]);
+  });
+
+  it("Shift+↑ on the first row stays there instead of jumping to the last", async () => {
+    await opened(three());
+    shift("ArrowUp");
+    expect(shown()[0]).toMatch(/^> /);
+    expect(marked()).toEqual([]);
+  });
+
+  it("an arrow without Shift unmarks", async () => {
+    await opened(three());
+    shift("ArrowDown");
+    shift("ArrowDown");
+    key("ArrowDown");
+    expect(marked()).toEqual([]);
+    expect(shown()[3]).toMatch(/^> /);
+  });
+
+  it("Shift+click marks from the picked row to the clicked one and opens nothing", async () => {
+    const w = three();
+    const palette = await opened(w);
+    down(1);
+    click(3, true);
+    expect(marked()).toEqual([1, 2, 3]);
+    expect(shown()[3]).toMatch(/^> /);
+    expect(w.opened).toEqual([]);
+    expect(palette.isOpen).toBe(true);
+  });
+
+  it("another Shift+click moves the end of the range, not its start", async () => {
+    await opened(three());
+    down(1);
+    click(3, true);
+    click(2, true);
+    expect(marked()).toEqual([1, 2]);
+  });
+
+  it("Shift+click and Shift+↓ extend the same range", async () => {
+    await opened(three());
+    down(1);
+    click(2, true);
+    shift("ArrowDown");
+    expect(marked()).toEqual([1, 2, 3]);
+  });
+
+  it("Shift on the mouse button does not select the list's text", async () => {
+    await opened(three());
+    const preventDefault = vi.fn();
+    list.fire("mousedown", { shiftKey: true, preventDefault });
+    expect(preventDefault).toHaveBeenCalled();
+  });
+
+  it("a click without Shift opens the clicked row, as before", async () => {
+    const w = three();
+    await opened(w);
+    down(1);
+    click(2, true);
+    click(4);
+    expect(w.opened).toEqual([OTHER.path]);
+  });
+
+  it("Enter opens every marked worktree", async () => {
+    const w = three();
+    const palette = await opened(w);
+    down(1);
+    shift("ArrowDown");
+    key("Enter");
+    await settle();
+    expect(w.opened).toEqual([M1.path, M2.path]);
+    expect(palette.isOpen).toBe(false);
+  });
+
+  it("⌘⌫ asks once about all marked worktrees and removes them", async () => {
+    const w = three();
+    choiceBox.mockResolvedValue("ok");
+    await opened(w);
+    down(1);
+    shift("ArrowDown");
+    shift("ArrowDown");
+    key("Backspace", true);
+    await settle();
+    expect(choiceBox).toHaveBeenCalledTimes(1);
+    expect(choiceBox.mock.calls[0][0]).toContain(t("palette.wtRemoveMarked", { n: 3, size: " (3.0 KB)" }));
+    // dirty has changes: Enter puts them in the stash.
+    expect(choiceBox.mock.calls[0][1]).toBe(t("palette.wtStashOk"));
+    expect(w.removed.map(([path]) => path)).toEqual([M1.path, M2.path, DIRTY.path]);
+    expect(marked()).toEqual([]);
+  });
+
+  it("⌘⌫ cancelled keeps the marks", async () => {
+    const w = three();
+    choiceBox.mockResolvedValue(null);
+    await opened(w);
+    down(1);
+    shift("ArrowDown");
+    key("Backspace", true);
+    await settle();
+    expect(w.removed).toEqual([]);
+    expect(marked()).toEqual([1, 2]);
+  });
+
+  it("a marked worktree with a session is left out, with a warning; the rest are asked about", async () => {
+    const w = three();
+    w.busy.add(M2.path);
+    choiceBox.mockResolvedValue("ok");
+    await opened(w);
+    down(1);
+    shift("ArrowDown");
+    shift("ArrowDown");
+    key("Backspace", true);
+    await settle();
+    expect(toast).toHaveBeenCalledWith(t("palette.wtBusySome", { names: "m2" }), { kind: "warn" });
+    expect(choiceBox.mock.calls[0][0]).toContain(t("palette.wtRemoveMarked", { n: 2, size: " (2.0 KB)" }));
+    expect(w.removed.map(([path]) => path)).toEqual([M1.path, DIRTY.path]);
+  });
+
+  it("Esc unmarks first, and closes only then", async () => {
+    const palette = await opened(three());
+    down(1);
+    shift("ArrowDown");
+    // The footer says what Esc does now.
+    expect(escLabel.textContent).toBe(t("palette.unmark"));
+    key("Escape");
+    expect(escLabel.textContent).toBe(t("common.close"));
+    expect(marked()).toEqual([]);
+    expect(palette.isOpen).toBe(true);
+    key("Escape");
+    expect(palette.isOpen).toBe(false);
+  });
+
+  it("typing unmarks", async () => {
+    await opened(three());
+    down(1);
+    shift("ArrowDown");
+    input.value = "m";
+    input.fire("input", {});
+    expect(marked()).toEqual([]);
   });
 });
 
