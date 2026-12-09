@@ -10,6 +10,43 @@ export function confirmBox(message: string, okLabel = t("common.yes")): Promise<
   return choiceBox(message, okLabel).then((v) => v === "ok");
 }
 
+/** Ask for one line of text, in a dialog like confirmBox: ↵ gives it trimmed, Esc null. */
+export function textBox(title: string, opts: { placeholder?: string; okLabel?: string } = {}): Promise<string | null> {
+  return new Promise((resolve) => {
+    const overlay = document.createElement("div");
+    overlay.className = "overlay";
+    overlay.innerHTML = `
+      <div class="dialog confirm text-box">
+        <p>${escapeHtml(title)}</p>
+        <input type="text" spellcheck="false" autocomplete="off" />
+        <div class="buttons"><button data-v="">${t("common.cancel")} <kbd>esc</kbd></button><button data-v="ok">${escapeHtml(opts.okLabel ?? "OK")} <kbd>↵</kbd></button></div>
+      </div>`;
+    const input = overlay.querySelector("input")!;
+    input.placeholder = opts.placeholder ?? "";
+    const done = (ok: boolean) => {
+      window.removeEventListener("keydown", onKey, true);
+      overlay.remove();
+      const text = input.value.trim();
+      resolve(ok && text ? text : null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" || (e.key === "Enter" && !e.isComposing)) {
+        e.preventDefault();
+        e.stopPropagation();
+        done(e.key === "Enter");
+      }
+    };
+    overlay.addEventListener("click", (e) => {
+      const v = (e.target as HTMLElement).closest("button")?.dataset.v;
+      if (v !== undefined) done(v === "ok");
+      else if (e.target === overlay) done(false);
+    });
+    window.addEventListener("keydown", onKey, true);
+    document.body.appendChild(overlay);
+    input.focus();
+  });
+}
+
 export interface ChoiceOptions {
   /** A second, stronger answer; chosen by click only (↵ stays the first). */
   altLabel?: string;

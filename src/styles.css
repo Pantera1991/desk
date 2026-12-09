@@ -4411,3 +4411,454 @@ p.up-model {
 .term-search[hidden] {
   display: none;
 }
+
+.tree-menu button:disabled {
+  color: var(--dim);
+  background: none;
+  cursor: default;
+}
+
+/* textBox (ui.ts): one line of text in a confirm-like dialog. */
+.text-box input[type="text"] {
+  width: 100%;
+  margin: 0 0 12px;
+}
+
+/* ---- The git window (git-panel.ts): toolbar, branch tree, commits with their graph ---- */
+/* Graph lanes take the theme's terminal colors, so they read on dark and light themes alike. */
+:root {
+  --lane-0: var(--ansi-4, #79c0ff);
+  --lane-1: var(--ansi-2, #7ee787);
+  --lane-2: var(--ansi-5, #d2a8ff);
+  --lane-3: var(--ansi-3, #e3b341);
+  --lane-4: var(--ansi-6, #56d4dd);
+  --lane-5: var(--ansi-1, #ff7b72);
+  --lane-6: color-mix(in srgb, var(--lane-5) 55%, var(--lane-3));
+  --lane-7: color-mix(in srgb, var(--lane-2) 50%, var(--lane-0));
+}
+
+/* File status colors of the push dialog; built from theme colors so both themes read. */
+:root {
+  --git-added: var(--working);
+  --git-modified: var(--accent);
+  --git-deleted: var(--dim);
+  --git-renamed: var(--model);
+}
+
+/* pushBox (push-box.ts): commits on the left, the files of the selected row on the right. */
+.dialog.push {
+  width: min(820px, 92vw);
+  height: min(520px, 80vh);
+  max-height: none;
+}
+
+.push-title {
+  padding: calc(10px * var(--ui-scale)) calc(14px * var(--ui-scale));
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+}
+
+.push-cols {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 45fr 55fr;
+}
+
+.push-list,
+.push-files {
+  min-height: 0;
+  overflow-y: auto;
+  outline: none;
+}
+
+.push-list {
+  border-right: 1px solid var(--line);
+}
+
+.push-row {
+  padding: calc(4px * var(--ui-scale)) calc(12px * var(--ui-scale));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.push-row.sel {
+  background: color-mix(in srgb, var(--accent) 15%, var(--panel));
+}
+
+.push-list:focus .push-row.sel {
+  background: color-mix(in srgb, var(--accent) 28%, var(--panel));
+}
+
+.push-row.more,
+.push-row.empty {
+  color: var(--dim);
+  cursor: default;
+}
+
+.push-new {
+  margin-left: calc(6px * var(--ui-scale));
+  padding: 0 calc(5px * var(--ui-scale));
+  border-radius: 3px;
+  font-size: 0.85em;
+  color: var(--bg);
+  background: var(--working);
+}
+
+.push-node {
+  padding: calc(2px * var(--ui-scale)) calc(12px * var(--ui-scale));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.push-node.root {
+  color: var(--dim);
+}
+
+.push-node.dir {
+  cursor: pointer;
+}
+
+.push-node .caret {
+  display: inline-block;
+  width: calc(14px * var(--ui-scale));
+  color: var(--dim);
+}
+
+.push-node .count {
+  color: var(--dim);
+}
+
+.push-node.file {
+  padding-left: calc(14px * var(--ui-scale));
+}
+
+.push-node.st-added {
+  color: var(--git-added);
+}
+
+.push-node.st-modified {
+  color: var(--git-modified);
+}
+
+.push-node.st-deleted {
+  color: var(--git-deleted);
+}
+
+.push-node.st-renamed {
+  color: var(--git-renamed);
+}
+
+.push-foot {
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--ui-scale));
+  padding: calc(8px * var(--ui-scale)) calc(14px * var(--ui-scale));
+  border-top: 1px solid var(--line);
+}
+
+.push-foot label {
+  display: flex;
+  align-items: center;
+  gap: calc(6px * var(--ui-scale));
+}
+
+.push-gap {
+  flex: 1;
+}
+
+/* The global button colour would hide that Push is off. */
+.dialog.push button:disabled {
+  color: var(--dim);
+  cursor: default;
+}
+
+body.git-window #app {
+  display: block;
+}
+
+.git {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.git [hidden] {
+  display: none !important;
+}
+
+.git-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--ui-scale));
+  height: calc(30px * var(--ui-scale));
+  padding: 0 calc(10px * var(--ui-scale));
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.git-project {
+  font-weight: 600;
+}
+
+.git-head {
+  color: var(--accent);
+}
+
+.git-gap {
+  flex: 1;
+}
+
+.git-bar button:disabled,
+.git-result button:disabled {
+  color: var(--dim);
+  cursor: default;
+}
+
+/* The spinner beside the branch while an action runs. */
+.git-spin {
+  width: calc(10px * var(--ui-scale));
+  height: calc(10px * var(--ui-scale));
+  border: 2px solid var(--line-hi);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: git-spin 0.8s linear infinite;
+}
+
+@keyframes git-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.git-banner,
+.git-result {
+  flex-shrink: 0;
+  padding: calc(4px * var(--ui-scale)) calc(10px * var(--ui-scale));
+  border-bottom: 1px solid var(--line);
+}
+
+.git-banner {
+  color: var(--waiting);
+  background: color-mix(in srgb, var(--waiting) 12%, var(--bg));
+}
+
+.git-result {
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--ui-scale));
+  color: var(--working);
+}
+
+.git-result.fail {
+  color: var(--danger);
+}
+
+.git-msg {
+  flex: 1;
+  max-height: 6em;
+  overflow: auto;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.git-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: calc(240px * var(--ui-scale)) minmax(0, 1fr);
+}
+
+.git-tree {
+  overflow: auto;
+  padding: calc(4px * var(--ui-scale)) 0;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+
+.git-node {
+  display: flex;
+  align-items: center;
+  gap: calc(6px * var(--ui-scale));
+  height: calc(22px * var(--ui-scale));
+  padding-right: calc(8px * var(--ui-scale));
+  white-space: nowrap;
+  cursor: pointer;
+  outline: none;
+}
+
+.git-node:hover {
+  background: color-mix(in srgb, var(--fg) 6%, var(--panel));
+}
+
+.git-node.sel {
+  background: color-mix(in srgb, var(--accent) 15%, var(--panel));
+}
+
+.git-node:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.git-node.group {
+  color: var(--dim);
+}
+
+.git-fold,
+.git-icon,
+.git-star {
+  width: calc(10px * var(--ui-scale));
+  flex-shrink: 0;
+  text-align: center;
+}
+
+.git-fold {
+  transition: transform 0.1s;
+}
+
+.git-node.open .git-fold {
+  transform: rotate(90deg);
+}
+
+.git-star {
+  color: var(--waiting);
+}
+
+.git-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.git-node.current .git-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* A ref's tag mark: in the tree for the current branch, in the log before each label. */
+.git-tag,
+.git-label::before {
+  content: "";
+  flex-shrink: 0;
+  width: calc(6px * var(--ui-scale));
+  height: calc(6px * var(--ui-scale));
+  margin: 0 calc(2px * var(--ui-scale));
+  border-radius: 1px;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+
+.git-tag.cur {
+  color: var(--accent);
+}
+
+.git-log {
+  overflow: auto;
+  min-width: 0;
+}
+
+/* --graph-w: the widest row's graph (git-view.ts graphWidth); rows are as tall as the graph. */
+.git-row {
+  --row-bg: var(--bg);
+  display: grid;
+  grid-template-columns: calc(var(--graph-w, 22px) * var(--ui-scale)) minmax(0, 1fr) calc(150px * var(--ui-scale)) calc(118px * var(--ui-scale));
+  column-gap: calc(8px * var(--ui-scale));
+  align-items: center;
+  height: calc(22px * var(--ui-scale));
+  padding-right: calc(10px * var(--ui-scale));
+  white-space: nowrap;
+  background: var(--row-bg);
+}
+
+.git-row:hover {
+  --row-bg: color-mix(in srgb, var(--fg) 5%, var(--bg));
+}
+
+.git-row.sel {
+  --row-bg: color-mix(in srgb, var(--accent) 22%, var(--bg));
+}
+
+.git-g {
+  height: 100%;
+  overflow: hidden;
+}
+
+.git-g svg {
+  display: block;
+  width: auto;
+  height: 100%;
+}
+
+.git-graph path {
+  fill: none;
+  stroke-width: 1.6;
+}
+
+/* A merge commit's ring: the row's own background inside, so the lines stop at it. */
+.git-graph .ring {
+  fill: var(--row-bg);
+  stroke-width: 1.6;
+}
+
+.git-subject {
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--ui-scale));
+  min-width: 0;
+}
+
+.git-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.git-text.muted {
+  color: var(--dim);
+}
+
+.git-labels {
+  display: flex;
+  gap: calc(8px * var(--ui-scale));
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.git-label {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(3px * var(--ui-scale));
+  color: var(--waiting);
+}
+
+.git-label.remote {
+  color: var(--model);
+}
+
+.git-label.tag {
+  color: var(--working);
+}
+
+.git-label.cur {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.git-author,
+.git-date {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--dim);
+}
+
+.git-hint {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 calc(16px * var(--ui-scale));
+  color: var(--dim);
+  text-align: center;
+}

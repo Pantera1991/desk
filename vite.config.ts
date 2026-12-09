@@ -6,12 +6,13 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(() => ({
 
-  // Two pages: the main window and the files window.
+  // Three pages: the main window, the files window and the git window.
   build: {
     rollupOptions: {
       input: {
         main: "index.html",
         files: "files.html",
+        git: "git.html",
       },
     },
   },

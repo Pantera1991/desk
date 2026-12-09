@@ -40,6 +40,15 @@ const COMMANDS: &[&str] = &[
     "worktree_states",
     "worktree_size",
     "worktree_remove",
+    "git_refs",
+    "git_log",
+    "git_checkout",
+    "git_merge",
+    "git_create_branch",
+    "git_push",
+    "git_push_preview",
+    "git_fetch",
+    "git_push_command",
     "git_status_summary",
     "list_projects",
     "list_sessions",
@@ -94,6 +103,9 @@ const COMMANDS: &[&str] = &[
     "files_window_hide",
     "files_window_destroy",
     "focus_main_window",
+    "git_window_open",
+    "git_window_hide",
+    "git_window_destroy",
 ];
 
 fn main() {

@@ -50,6 +50,15 @@
     "allow-worktree-states",
     "allow-worktree-size",
     "allow-worktree-remove",
+    "allow-git-refs",
+    "allow-git-log",
+    "allow-git-checkout",
+    "allow-git-merge",
+    "allow-git-create-branch",
+    "allow-git-push",
+    "allow-git-push-preview",
+    "allow-git-fetch",
+    "allow-git-push-command",
     "allow-list-projects",
     "allow-list-sessions",
     "allow-thermal-status",
@@ -103,6 +112,9 @@
     "allow-files-window-open",
     "allow-files-window-hide",
     "allow-files-window-destroy",
-    "allow-focus-main-window"
+    "allow-focus-main-window",
+    "allow-git-window-open",
+    "allow-git-window-hide",
+    "allow-git-window-destroy"
   ]
 }

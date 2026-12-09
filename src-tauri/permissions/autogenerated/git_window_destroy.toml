@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-git-window-destroy"
+description = "Enables the git_window_destroy command without any pre-configured scope."
+commands.allow = ["git_window_destroy"]
+
+[[permission]]
+identifier = "deny-git-window-destroy"
+description = "Denies the git_window_destroy command without any pre-configured scope."
+commands.deny = ["git_window_destroy"]

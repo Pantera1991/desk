@@ -28,6 +28,7 @@ import { actionFor, hints, keysIn, keyText, setCustomKeys, setSuperKeys, superKe
 import { PLATFORM, shortcut } from "./platform";
 import { setCurrentPanel, Side, type Panel } from "./side";
 import { FilesWindowPanel, switchPanel } from "./files-window-panel";
+import { GitWindowLink } from "./git-window";
 import type { FilesSettings } from "./files-link";
 import * as L from "./lanes";
 import { label, mark, sizable, splitLine, watchDrag, type Box } from "./drag";
@@ -78,7 +79,7 @@ import {
   thermalHtml,
   thermalToast,
 } from "./thermal";
-import { brandHtml, browserHtml, coffeeHtml, dockerHtml, filesHtml, settingsHtml, uploadHtml } from "./topbar";
+import { brandHtml, browserHtml, coffeeHtml, dockerHtml, filesHtml, gitHtml, settingsHtml, uploadHtml } from "./topbar";
 import { UpdateChecker, type UpdateOutcome } from "./updates";
 import { accountById, accountColor, accountFor, hasAccounts } from "./accounts";
 import { applyTileIconScale, applyUiScale, tileIconScale, uiScale } from "./ui-scale";
@@ -222,6 +223,15 @@ export class App {
   private sidePanel: Side;
   /** The stand-in that talks to the files window; null while the panel is at the side. */
   private filesWindow: FilesWindowPanel | null = null;
+  /** The main window's end of the git window. */
+  private gitWindow = new GitWindowLink({
+    project: () => this.activeProject(),
+    settings: () => this.filesSettings(),
+    busy: (project) => [...this.tiles.values()].some((t) => t.path === project && t.state === "working"),
+    changed: () => void this.poll(),
+    runInTerminal: (project, command) => void this.runCommandInProject(project, command),
+    stateChanged: () => this.renderChrome(), // the branch button's pressed state
+  });
   /** A mode switch is under way (it may wait for a save). */
   private switchingPanel = false;
   /** With the side panel open: the other sessions as mini cards, left of the active one. */
@@ -383,7 +393,7 @@ export class App {
         this.layout.theme = id;
         this.applyTheme();
         this.save();
-        this.filesWindow?.settingsChanged();
+        this.settingsChanged();
       },
       checkUpdate: () => this.checkUpdateNow(),
       updates: () => this.updater.status,
@@ -394,37 +404,37 @@ export class App {
         setLanguage(id);
         this.save();
         this.relabel();
-        this.filesWindow?.settingsChanged();
+        this.settingsChanged();
       },
       setBrowser: (id) => {
         this.layout.browser = id;
         this.save();
         // The side panel too while the files window has it: switching back shows its ↗ right.
         void this.sidePanel.browserChanged();
-        this.filesWindow?.settingsChanged();
+        this.settingsChanged();
       },
       setFileEditor: (cmd) => {
         this.layout.fileEditor = cmd;
         this.save();
-        this.filesWindow?.settingsChanged();
+        this.settingsChanged();
       },
       setLinkClick: (mode) => {
         this.layout.linkClick = mode;
         this.save();
-        this.filesWindow?.settingsChanged();
+        this.settingsChanged();
       },
       setUiScale: (v) => {
         this.layout.uiScale = uiScale(v);
         applyUiScale(v);
         this.save();
-        this.filesWindow?.settingsChanged();
+        this.settingsChanged();
       },
       setFilesWindow: (on) => void this.setFilesWindow(on),
       setTreeLeft: (left) => {
         this.layout.treeLeft = left;
         this.sidePanel.setTreeLeft(left);
         this.save();
-        this.filesWindow?.settingsChanged();
+        this.settingsChanged();
       },
       setTileIconScale: (v) => {
         this.layout.tileIconScale = tileIconScale(v);
@@ -450,7 +460,7 @@ export class App {
         setCustomKeys(keys);
         this.save();
         this.renderChrome();
-        this.filesWindow?.settingsChanged();
+        this.settingsChanged();
       },
       setSuperKeys: (on) => {
         this.layout.superKeys = on;
@@ -622,6 +632,7 @@ export class App {
         this.side.toggleFiles();
         this.renderChrome(); // the folder's pressed state
       }
+      if (t === "git") void this.gitWindow.toggle();
       if (t === "upload") this.uploadPanel.toggle();
       if (t === "thermal-resume") void this.resumeWork();
       if (t === "update") void this.installUpdate();
@@ -993,9 +1004,14 @@ export class App {
     const source = new Map(targets.map((t) => [t.command, t.source]));
     const picked = await pickBox(t("common.runPick", { name }), [...source.keys()], { note: (c) => source.get(c) ?? "" });
     if (!picked) return;
+    await this.runCommandInProject(path, picked.value);
+  }
+
+  /** A `run` tile in the project's card with this command. */
+  private async runCommandInProject(path: string, command: string): Promise<void> {
     const taken = [...(await api.listSessions()), ...this.tiles.values()];
     const key = keyOf({ path, agent: "run", instance: nextInstance(taken, path, "run") });
-    this.layout.runs[key] = picked.value;
+    this.layout.runs[key] = command;
     await this.openTile(key);
   }
 
@@ -1470,6 +1486,7 @@ export class App {
       if (this.fullscreen && this.fullscreen !== key) this.toggleFullscreen(key);
       if (this.focusMode()) this.render(); // the newly active session moves to the middle
       this.side.projectChanged();
+      this.gitWindow.projectChanged();
       this.uploadPanel.projectChanged();
       this.renderHere();
     }
@@ -2139,6 +2156,12 @@ export class App {
     return this.active ? this.projectOf(this.active) : null;
   }
 
+  /** Options changed something the files and git windows show. */
+  private settingsChanged(): void {
+    this.filesWindow?.settingsChanged();
+    this.gitWindow.settingsChanged();
+  }
+
   /** The panel's @: text typed into the active session. */
   private typeIntoActive(text: string): void {
     const tile = this.tiles.get(this.active ?? "");
@@ -2527,7 +2550,7 @@ export class App {
     }<span class="spacer"${drag}></span>${this.updateHtml()}${usageHtml(this.usage, Date.now(), (id) => {
       const a = this.layout.claudeAccounts.find((x) => x.id === id);
       return a ? { name: a.name, color: accountColor(this.layout, a.id) } : null;
-    })}${thermalHtml(this.thermal, this.layout.thermalColors)}${dockerHtml(this.layout.dockerHosts.length > 0, this.dockerPanel.isOpen)}${uploadHtml(this.uploadAvailable(), this.uploadPanel.isOpen)}${filesHtml(keyText("files"), this.side.filesShown)}${browserHtml(keysIn("⌘W"))}${coffeeHtml(this.coffee, PLATFORM)}${this.quitHtml()}${settingsHtml(keyText("settings"))}`;
+    })}${thermalHtml(this.thermal, this.layout.thermalColors)}${dockerHtml(this.layout.dockerHosts.length > 0, this.dockerPanel.isOpen)}${uploadHtml(this.uploadAvailable(), this.uploadPanel.isOpen)}${gitHtml(this.gitWindow.isOpen)}${filesHtml(keyText("files"), this.side.filesShown)}${browserHtml(keysIn("⌘W"))}${coffeeHtml(this.coffee, PLATFORM)}${this.quitHtml()}${settingsHtml(keyText("settings"))}`;
     this.footer.innerHTML =
       `<span class="here" hidden></span><span class="hints">${hints()
         .map(([k, label]) => `<span><kbd>${k}</kbd> ${escapeHtml(label)}</span>`)

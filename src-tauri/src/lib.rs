@@ -5,6 +5,7 @@ pub mod accounts;
 pub mod admin;
 pub mod agents;
 pub mod antigravity;
+pub mod aux_window;
 pub mod backend;
 pub mod browser;
 pub mod busiest;
@@ -25,6 +26,9 @@ pub mod core_temps;
 pub mod fans;
 pub mod fan_control;
 pub mod git;
+pub mod git_actions;
+pub mod git_view;
+pub mod git_window;
 pub mod github;
 pub mod grep;
 pub mod hooks;
@@ -481,7 +485,7 @@ fn pty_write(
     app.sessions.write(id, data.as_bytes())
 }
 
-/// Async: locking waits for the files window's turn (files_window.rs), which
+/// Async: locking waits for the extra windows' turn (aux_window.rs), which
 /// must never be on the main thread.
 #[tauri::command(async)]
 fn lock_desk(handle: AppHandle, lock: State<lock::Lock>) -> Result<(), String> {
@@ -982,6 +986,51 @@ fn git_status_summary(path: String) -> Option<git::GitSummary> {
     git::summary(Path::new(&path))
 }
 
+#[tauri::command(async)]
+fn git_refs(path: String) -> Result<git_view::RepoRefs, String> {
+    git_view::refs(Path::new(&path))
+}
+
+#[tauri::command(async)]
+fn git_log(path: String, skip: usize) -> Result<Vec<git_view::Commit>, String> {
+    git_view::log(Path::new(&path), skip)
+}
+
+#[tauri::command(async)]
+fn git_checkout(path: String, refname: String) -> git_actions::Outcome {
+    git_actions::checkout(Path::new(&path), &refname)
+}
+
+#[tauri::command(async)]
+fn git_merge(path: String, refname: String) -> git_actions::Outcome {
+    git_actions::merge(Path::new(&path), &refname)
+}
+
+#[tauri::command(async)]
+fn git_create_branch(path: String, name: String) -> git_actions::Outcome {
+    git_actions::create_branch(Path::new(&path), &name)
+}
+
+#[tauri::command(async)]
+fn git_push(path: String, tags: git_actions::PushTags) -> git_actions::Outcome {
+    git_actions::push(Path::new(&path), tags)
+}
+
+#[tauri::command(async)]
+fn git_fetch(path: String) -> git_actions::Outcome {
+    git_actions::fetch(Path::new(&path))
+}
+
+#[tauri::command(async)]
+fn git_push_command(path: String, tags: git_actions::PushTags) -> Result<String, String> {
+    git_actions::push_command(Path::new(&path), tags)
+}
+
+#[tauri::command(async)]
+fn git_push_preview(path: String) -> Result<git_actions::PushPreview, String> {
+    git_actions::push_preview(Path::new(&path))
+}
+
 #[tauri::command]
 fn git_switch(path: String, branch: String) -> Result<(), String> {
     git::switch(Path::new(&path), &branch)
@@ -1317,6 +1366,15 @@ pub fn run() {
             worktree_states,
             worktree_size,
             worktree_remove,
+            git_refs,
+            git_log,
+            git_checkout,
+            git_merge,
+            git_create_branch,
+            git_push,
+            git_push_preview,
+            git_fetch,
+            git_push_command,
             git_status_summary,
             list_projects,
             list_sessions,
@@ -1373,19 +1431,25 @@ pub fn run() {
             files_window::files_window_hide,
             files_window::files_window_destroy,
             files_window::focus_main_window,
+            git_window::git_window_open,
+            git_window::git_window_hide,
+            git_window::git_window_destroy,
         ])
         .on_window_event(|window, event| {
-            if window.label() == files_window::LABEL {
+            for aux in [&files_window::WINDOW, &git_window::WINDOW] {
+                if window.label() != aux.label {
+                    continue;
+                }
                 match event {
                     // Closing only hides it: its state and edits stay.
                     tauri::WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
-                        files_window::hide(window.app_handle());
+                        aux.hide(window.app_handle());
                     }
                     tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => window_place::save_soon(
                         window.app_handle(),
-                        files_window::LABEL,
-                        window_place::files_file(&env::support_dir()),
+                        aux.label,
+                        (aux.place)(&env::support_dir()),
                     ),
                     _ => {}
                 }
@@ -1398,12 +1462,15 @@ pub fn run() {
                 window_place::save_soon(window.app_handle(), "main", window_place::file(&env::support_dir()));
             }
             let locked = window.state::<lock::Lock>().is_locked();
-            // The main window goes: the files window (maybe hidden, which
-            // would keep desk running without a UI) goes with it. Off this
-            // thread: it waits for the files window's turn.
+            // The main window goes: the files and git windows (maybe hidden,
+            // which would keep desk running without a UI) go with it. Off
+            // this thread: it waits for their turn.
             if !locked && matches!(event, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) {
                 let app = window.app_handle().clone();
-                std::thread::spawn(move || files_window::destroy(&app));
+                std::thread::spawn(move || {
+                    files_window::destroy(&app);
+                    git_window::WINDOW.destroy(&app);
+                });
             }
             if matches!(event, tauri::WindowEvent::Focused(false)) && !locked {
                 dropdown::blurred(window.app_handle());
@@ -1640,11 +1707,9 @@ mod acl_tests {
         }
     }
 
-    /// The files window shows the panel only: its capability lists registered
-    /// commands and none that type into a terminal, quit, or change the layout
-    /// or sessions.
-    #[test]
-    fn the_files_window_gets_only_panel_commands() {
+    /// The commands a capability allows (`allow-x-y` as `x-y`), after checking
+    /// it is for `webview` alone and allows only commands `run` registers.
+    fn granted(caps: &str, webview: &str) -> Vec<String> {
         let src = include_str!("lib.rs");
         let start = src.find("generate_handler![").unwrap() + "generate_handler![".len();
         let list = &src[start..start + src[start..].find(']').unwrap()];
@@ -1654,23 +1719,79 @@ mod acl_tests {
             .filter(|c| !c.is_empty())
             .map(|c| c.rsplit("::").next().unwrap().replace('_', "-"))
             .collect();
-        let caps: serde_json::Value = serde_json::from_str(include_str!("../capabilities/files.json")).unwrap();
-        assert_eq!(caps["webviews"], serde_json::json!(["files"]));
-        let allowed: Vec<&str> = caps["permissions"]
+        let caps: serde_json::Value = serde_json::from_str(caps).unwrap();
+        assert_eq!(caps["webviews"], serde_json::json!([webview]));
+        let allowed: Vec<String> = caps["permissions"]
             .as_array()
             .unwrap()
             .iter()
             .filter_map(|p| p.as_str())
             .filter_map(|p| p.strip_prefix("allow-"))
+            .map(String::from)
             .collect();
         for p in &allowed {
-            assert!(cmds.iter().any(|c| c == p), "allow-{p} is not a registered command");
+            assert!(cmds.contains(p), "allow-{p} is not a registered command");
         }
+        allowed
+    }
+
+    /// The files window shows the panel only: its capability lists registered
+    /// commands and none that type into a terminal, quit, or change the layout
+    /// or sessions.
+    #[test]
+    fn the_files_window_gets_only_panel_commands() {
+        let allowed = granted(include_str!("../capabilities/files.json"), "files");
         for must in ["files-window-hide", "preview-file", "read-text"] {
-            assert!(allowed.contains(&must), "missing allow-{must}");
+            assert!(allowed.iter().any(|a| a == must), "missing allow-{must}");
         }
         for never in ["pty-write", "quit-desk", "save-layout", "open-session", "kill-session"] {
-            assert!(!allowed.contains(&never), "allow-{never} must not be granted");
+            assert!(!allowed.iter().any(|a| a == never), "allow-{never} must not be granted");
+        }
+    }
+
+    /// The git window shows one repository's branches and commits: its
+    /// capability holds the git commands and nothing that types into a
+    /// terminal, quits, changes the layout or sessions, or hands out the push
+    /// command line (that one stays the main window's).
+    #[test]
+    fn the_git_window_gets_only_git_commands() {
+        let allowed = granted(include_str!("../capabilities/git.json"), "git");
+        for must in [
+            "git-refs",
+            "git-log",
+            "git-checkout",
+            "git-merge",
+            "git-create-branch",
+            "git-push",
+            "git-push-preview",
+            "git-fetch",
+            "git-window-hide",
+            "bootstrap",
+        ] {
+            assert!(allowed.iter().any(|a| a == must), "missing allow-{must}");
+        }
+        for never in ["pty-write", "quit-desk", "save-layout", "open-session", "kill-session", "git-push-command"] {
+            assert!(!allowed.iter().any(|a| a == never), "allow-{never} must not be granted");
+        }
+    }
+
+    /// How the ACL resolves the git webview, not just what the JSON lists.
+    #[test]
+    fn the_git_webview_resolves_as_granted() {
+        let denied = |r: &Result<String, String>| r.as_ref().is_err_and(|e| e.contains("not allowed"));
+        for cmd in ["pty_write", "quit_desk", "save_layout", "is_locked", "git_push_command", "read_text"] {
+            let r = call("git", LOCAL, cmd);
+            assert!(denied(&r), "git {cmd}: {r:?}");
+        }
+        // Past the ACL: this mock app has no handler for them, so "not found".
+        for cmd in ["git_refs", "git_log", "git_push", "git_window_hide"] {
+            let r = call("git", LOCAL, cmd);
+            assert!(!denied(&r), "git {cmd}: {r:?}");
+        }
+        // The page listens and emits: core:event:default is enough.
+        for cmd in ["plugin:event|listen", "plugin:event|emit_to"] {
+            let r = call("git", LOCAL, cmd);
+            assert!(!denied(&r), "git {cmd}: {r:?}");
         }
     }
 }

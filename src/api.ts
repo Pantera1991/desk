@@ -30,6 +30,36 @@ export interface WorktreeState {
   ignored: string[];
 }
 
+/** Which tags a push carries: none, all, or those on the pushed commits. */
+export type PushTags = "none" | "all" | "follow";
+
+export type FileStatus = "added" | "modified" | "deleted" | "renamed";
+
+/** For a rename `path` is the new path. */
+export interface ChangedFile {
+  path: string;
+  status: FileStatus;
+}
+
+export interface OutCommit {
+  hash: string;
+  subject: string;
+  author: string;
+  time: number;
+  files: ChangedFile[];
+}
+
+/** What a push would send: `commits` are the newest `total` capped, `files` the push as a whole. */
+export interface PushPreview {
+  branch: string;
+  remote: string;
+  remoteBranch: string;
+  newBranch: boolean;
+  commits: OutCommit[];
+  total: number;
+  files: ChangedFile[];
+}
+
 /** Sessions of a card one under another, side by side, or one at a time. */
 export type CardMode = "stack" | "row" | "tabs";
 
@@ -229,6 +259,47 @@ export interface DockerContainer {
 export interface GitSummary {
   branch: string | null;
   dirty: number;
+}
+
+export type RefKind = "local" | "remote" | "tag";
+
+export interface GitRef {
+  /** Full name, `refs/heads/dev`. */
+  name: string;
+  /** `dev`, `origin/dev` or `v1.0`. */
+  short: string;
+  kind: RefKind;
+  /** `origin` for remote refs. */
+  remote: string | null;
+  /** Commit hash; annotated tags are peeled. */
+  target: string;
+  /** `origin/dev` for a local branch that tracks one. */
+  upstream: string | null;
+}
+
+export interface RepoRefs {
+  /** Branch name; null when HEAD is detached. */
+  head: string | null;
+  /** Null in a repository without commits. */
+  headCommit: string | null;
+  refs: GitRef[];
+  /** `.git/MERGE_HEAD` exists. */
+  merging: boolean;
+}
+
+export interface Commit {
+  hash: string;
+  parents: string[];
+  author: string;
+  /** Author time, unix seconds. */
+  time: number;
+  subject: string;
+}
+
+/** A refused or failed git action; `terminal`: only a terminal can finish it. */
+export interface GitFailure {
+  message: string;
+  terminal: boolean;
 }
 
 /** One row per tag; `<none>` stays literal for repository and tag. */
@@ -850,6 +921,26 @@ export const api = {
   worktreeSize: (path: string) => invoke<number | null>("worktree_size", { path }),
   /** `git worktree remove`, never forced. `expectMerged`: refuse when it is no longer merged. */
   worktreeRemove: (path: string, expectMerged: boolean) => invoke<void>("worktree_remove", { path, expectMerged }),
+  /** The git window: branches, tags, HEAD. Rejects with a plain string. */
+  gitRefs: (path: string) => invoke<RepoRefs>("git_refs", { path }),
+  /** The git window: one page of the log from `skip`. Rejects with a plain string. */
+  gitLog: (path: string, skip: number) => invoke<Commit[]>("git_log", { path, skip }),
+  /** The git window actions resolve to a message; they reject with a GitFailure object. */
+  gitCheckout: (path: string, refname: string) => invoke<string>("git_checkout", { path, refname }),
+  gitMerge: (path: string, refname: string) => invoke<string>("git_merge", { path, refname }),
+  gitCreateBranch: (path: string, name: string) => invoke<string>("git_create_branch", { path, name }),
+  gitPush: (path: string, tags: PushTags) => invoke<string>("git_push", { path, tags }),
+  /** The git window: what a push would send. Rejects with a plain string. */
+  gitPushPreview: (path: string) => invoke<PushPreview>("git_push_preview", { path }),
+  gitFetch: (path: string) => invoke<string>("git_fetch", { path }),
+  /** The command line that pushes the current branch, to run in a terminal. */
+  gitPushCommand: (path: string, tags: PushTags) => invoke<string>("git_push_command", { path, tags }),
+  /** The git window: make it or show and focus it; refused while desk is locked. */
+  gitWindowOpen: () => invoke<void>("git_window_open"),
+  /** The git window: hide it (its state is kept). */
+  gitWindowHide: () => invoke<void>("git_window_hide"),
+  /** The git window: close it for good. */
+  gitWindowDestroy: () => invoke<void>("git_window_destroy"),
   usage: (agents: string[]) => invoke<Usage[]>("usage", { agents }),
   /** The usage popover's history, sessions and (unless null) share of the 5-hour window. */
   usageDetails: (agent: string, account: string | null, share: UsageShare | null) =>

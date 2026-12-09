@@ -32,6 +32,11 @@ pub fn files_file(support_dir: &Path) -> PathBuf {
     support_dir.join("files-window.json")
 }
 
+/// The git window's place (git_window.rs), next to the main window's.
+pub fn git_file(support_dir: &Path) -> PathBuf {
+    support_dir.join("git-window.json")
+}
+
 pub fn restore(window: &Window, file: &Path) {
     let Some(place) = load(file) else {
         return;
