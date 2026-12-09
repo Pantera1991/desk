@@ -277,12 +277,7 @@ pub fn push_args(
         }
         return Ok(args);
     }
-    let remote = match remotes {
-        [] => None,
-        [only] => Some(only),
-        many => many.iter().find(|r| *r == "origin"),
-    }
-    .ok_or_else(|| tr!("brak remote do wypchnięcia".to_string(), "no remote to push to".to_string()))?;
+    let remote = pick_remote(remotes)?;
     args.extend(["-u".to_string(), remote.clone(), branch.to_string()]);
     args.extend(flag.map(String::from));
     Ok(args)
@@ -296,9 +291,18 @@ pub fn push_target(work_tree: &Path) -> Result<(String, String, String, bool), S
     if let Some(up) = upstream {
         return Ok((branch, up.remote, up.branch, false));
     }
-    let args = push_args(Some(&branch), None, &remotes, PushTags::None)?;
-    // `push -u <remote> <branch>`
-    Ok((branch.clone(), args[2].clone(), branch, true))
+    let remote = pick_remote(&remotes)?.clone();
+    Ok((branch.clone(), remote, branch, true))
+}
+
+/// The remote a branch without an upstream goes to: the only one, else `origin`.
+fn pick_remote(remotes: &[String]) -> Result<&String, String> {
+    match remotes {
+        [] => None,
+        [only] => Some(only),
+        many => many.iter().find(|r| *r == "origin"),
+    }
+    .ok_or_else(|| tr!("brak remote do wypchnięcia".to_string(), "no remote to push to".to_string()))
 }
 
 fn push_inputs(work_tree: &Path) -> Result<(String, Option<Upstream>, Vec<String>), String> {
@@ -312,8 +316,10 @@ fn push_inputs(work_tree: &Path) -> Result<(String, Option<Upstream>, Vec<String
 }
 
 fn push_args_for(work_tree: &Path, tags: PushTags) -> Result<Vec<String>, String> {
-    let (branch, upstream, remotes) = push_inputs(work_tree)?;
-    push_args(Some(&branch), upstream.as_ref(), &remotes, tags)
+    let (branch, remote, remote_branch, new) = push_target(work_tree)?;
+    // The remote is already chosen, so it is the only candidate left.
+    let upstream = (!new).then(|| Upstream { remote: remote.clone(), branch: remote_branch });
+    push_args(Some(&branch), upstream.as_ref(), &[remote], tags)
 }
 
 /// The push as one line for a terminal; Err when a name would need quoting.
@@ -712,6 +718,22 @@ mod tests {
         let d = work.path();
         run(d, &["switch", "-q", "-c", "feat/a"]).unwrap();
         assert_eq!(push_command(d, PushTags::All).unwrap(), "git push -u origin feat/a --tags");
+    }
+
+    #[test]
+    fn push_command_with_upstream_and_tags_names_the_refspec() {
+        let (_b, work) = with_bare_origin();
+        assert_eq!(push_command(work.path(), PushTags::All).unwrap(), "git push origin main:main --tags");
+    }
+
+    #[test]
+    fn push_target_picks_upstream_else_the_rule() {
+        let (_b, work) = with_bare_origin();
+        let d = work.path();
+        let t = |b: &str, r: &str, rb: &str, n: bool| (b.to_string(), r.to_string(), rb.to_string(), n);
+        assert_eq!(push_target(d).unwrap(), t("main", "origin", "main", false));
+        run(d, &["switch", "-q", "-c", "feat/a"]).unwrap();
+        assert_eq!(push_target(d).unwrap(), t("feat/a", "origin", "feat/a", true));
     }
 
     /// A work repository on `main` with a bare repository as `origin`.

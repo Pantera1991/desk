@@ -30,11 +30,11 @@ export interface WorktreeState {
   ignored: string[];
 }
 
-/** Sessions of a card one under another, side by side, or one at a time. */
 /** Which tags a push carries: none, all, or those on the pushed commits. */
 export type PushTags = "none" | "all" | "follow";
 
-export type CardMode ="stack" | "row" | "tabs";
+/** Sessions of a card one under another, side by side, or one at a time. */
+export type CardMode = "stack" | "row" | "tabs";
 
 export interface GrepHit {
   file: string;
