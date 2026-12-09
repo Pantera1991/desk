@@ -4559,6 +4559,12 @@ p.up-model {
   flex: 1;
 }
 
+/* The global button colour would hide that Push is off. */
+.dialog.push button:disabled {
+  color: var(--dim);
+  cursor: default;
+}
+
 body.git-window #app {
   display: block;
 }

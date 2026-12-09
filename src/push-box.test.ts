@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PushPreview } from "./api";
-import { canSubmit, chosenTags, filesFor, pushTarget } from "./push-box";
+import { t } from "./i18n";
+import { canSubmit, chosenTags, filesFor, listRows, pushTarget } from "./push-box";
 
 function preview(over: Partial<PushPreview> = {}): PushPreview {
   return {
@@ -41,10 +42,33 @@ describe("chosenTags", () => {
 });
 
 describe("canSubmit", () => {
-  it("needs commits or tags", () => {
+  it("needs commits, a new branch or tags", () => {
     expect(canSubmit(preview({ commits: [] }), "none")).toBe(false);
     expect(canSubmit(preview({ commits: [] }), "all")).toBe(true);
     expect(canSubmit(preview(), "none")).toBe(true);
+  });
+  it("lets a new branch without commits be published", () => {
+    expect(canSubmit(preview({ commits: [], total: 0, files: [], newBranch: true }), "none")).toBe(true);
+  });
+});
+
+describe("listRows", () => {
+  it("shows the branch row and the commits", () => {
+    const html = listRows(preview());
+    expect(html).toContain('data-sel="branch"');
+    expect(html).toContain('data-sel="1"');
+    expect(html).not.toContain("push-new");
+  });
+  it("shows a new branch without commits with its badge", () => {
+    const html = listRows(preview({ commits: [], total: 0, files: [], newBranch: true }));
+    expect(html).toContain('data-sel="branch"');
+    expect(html).toContain(`push-new">${t("gitWin.pushNew")}`);
+    expect(html).not.toContain(t("gitWin.pushNothing"));
+  });
+  it("says there is nothing to push only when nothing is sent", () => {
+    const html = listRows(preview({ commits: [], total: 0, files: [] }));
+    expect(html).not.toContain("data-sel");
+    expect(html).toContain(t("gitWin.pushNothing"));
   });
 });
 

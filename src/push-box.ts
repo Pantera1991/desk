@@ -18,9 +18,21 @@ export function chosenTags(checked: boolean, choice: "all" | "follow"): PushTags
   return checked ? choice : "none";
 }
 
-/** Push needs something to send: commits, or tags. */
+/** Push needs something to send: commits, a branch the remote lacks, or tags. */
 export function canSubmit(p: PushPreview, tags: PushTags): boolean {
-  return p.commits.length > 0 || tags !== "none";
+  return p.commits.length > 0 || p.newBranch || tags !== "none";
+}
+
+/** The left column: the branch row (with "new" when the remote lacks it) and the commits, or "nothing to push". */
+export function listRows(p: PushPreview): string {
+  if (p.commits.length === 0 && !p.newBranch) return `<div class="push-row empty">${escapeHtml(t("gitWin.pushNothing"))}</div>`;
+  const badge = p.newBranch ? ` <span class="push-new">${escapeHtml(t("gitWin.pushNew"))}</span>` : "";
+  const more = p.total > p.commits.length ? `<div class="push-row more">${escapeHtml(tn("gitWin.pushMore", p.total - p.commits.length))}</div>` : "";
+  return (
+    `<div class="push-row sel" data-sel="branch">${escapeHtml(pushTarget(p))}${badge}</div>` +
+    p.commits.map((c, i) => `<div class="push-row" data-sel="${i}">${escapeHtml(c.subject)}</div>`).join("") +
+    more
+  );
 }
 
 /** Resolves the tags to push with, or null on Cancel / Esc / a click outside. */
@@ -28,13 +40,7 @@ export function pushBox(project: string, p: PushPreview): Promise<PushTags | nul
   return new Promise((resolve) => {
     const overlay = document.createElement("div");
     overlay.className = "overlay";
-    const more = p.total > p.commits.length ? `<div class="push-row more">${escapeHtml(tn("gitWin.pushMore", p.total - p.commits.length))}</div>` : "";
-    const badge = p.newBranch ? ` <span class="push-new">${escapeHtml(t("gitWin.pushNew"))}</span>` : "";
-    const list = p.commits.length
-      ? `<div class="push-row sel" data-sel="branch">${escapeHtml(pushTarget(p))}${badge}</div>` +
-        p.commits.map((c, i) => `<div class="push-row" data-sel="${i}">${escapeHtml(c.subject)}</div>`).join("") +
-        more
-      : `<div class="push-row empty">${escapeHtml(t("gitWin.pushNothing"))}</div>`;
+    const list = listRows(p);
     overlay.innerHTML = `
       <div class="dialog push">
         <div class="push-title">${escapeHtml(t("gitWin.pushTitle", { project }))}</div>

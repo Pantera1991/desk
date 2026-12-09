@@ -40,6 +40,16 @@ describe("fileTree", () => {
     expect(tree.map((n) => n.label)).toEqual(["a", "c", "b.txt"]);
   });
 
+  it("takes more files in one folder than a call takes arguments", () => {
+    const names = Array.from({ length: 200_000 }, (_, i) => `f${String(i).padStart(6, "0")}.txt`);
+    const paths = names.concat(names.map((n) => `d/${n}`));
+    const tree = fileTree(paths.map((path): ChangedFile => ({ path, status: "added" })));
+    expect(tree).toHaveLength(names.length + 1);
+    const dir = tree[0];
+    if (dir.kind !== "dir") throw new Error("dir expected");
+    expect(dir.count).toBe(names.length);
+  });
+
   it("keeps the status on file nodes", () => {
     const tree = fileTree([{ path: "n.txt", status: "added" }]);
     expect(tree[0]).toEqual({ kind: "file", path: "n.txt", label: "n.txt", status: "added" });

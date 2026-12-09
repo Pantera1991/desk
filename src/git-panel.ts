@@ -372,7 +372,8 @@ export class GitPanel {
     this.render();
     try {
       const p = await this.model.preview();
-      if (p === null) return;
+      // The window may have moved to another project while the preview loaded.
+      if (p === null || this.model.project !== project) return;
       const name = project.split(/[\\/]/).filter(Boolean).pop() ?? project;
       const tags = await pushBox(name, p);
       if (tags !== null && this.model.project === project) await this.model.run("push", undefined, undefined, tags);

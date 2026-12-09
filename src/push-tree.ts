@@ -34,8 +34,8 @@ function byLabel(a: FileNode, b: FileNode): number {
 }
 
 function build(label: string, b: Builder): FileNode {
-  const children = [...b.dirs.entries()].map(([name, child]) => build(name, child));
-  children.push(...b.files);
+  // concat, not push(...): a spread call caps how many files a folder may hold.
+  const children = [...b.dirs.entries()].map(([name, child]) => build(name, child)).concat(b.files);
   // A dir whose only child is a dir is merged into it.
   if (children.length === 1 && children[0].kind === "dir") {
     const only = children[0];
@@ -64,8 +64,7 @@ export function fileTree(files: ChangedFile[]): FileNode[] {
     }
     at.files.push({ kind: "file", path: file.path, label: name, status: file.status });
   }
-  const top = [...root.dirs.entries()].map(([name, b]) => build(name, b));
-  top.push(...root.files);
+  const top = [...root.dirs.entries()].map(([name, b]) => build(name, b)).concat(root.files);
   const dirs = top.filter((n) => n.kind === "dir").sort(byLabel);
   const leaves = top.filter((n) => n.kind === "file").sort(byLabel);
   return [...dirs, ...leaves];
