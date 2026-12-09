@@ -419,34 +419,37 @@ fn file_status(letter: &str) -> FileStatus {
     }
 }
 
-/// Parses the NUL-separated tokens of `--name-status -z`: a status, then one
-/// path, or two (old, new) for a rename or copy.
-fn parse_name_status<'a>(tokens: impl Iterator<Item = &'a str>) -> Vec<ChangedFile> {
+/// Parses the NUL-separated tokens of `--name-status -z`. A plain record is a
+/// status, then one path, or two (old, new) for a rename or copy. In a
+/// combined (merge) record every character of the status is one parent's
+/// letter and exactly one path follows; it counts as modified.
+fn parse_name_status<'a>(tokens: impl Iterator<Item = &'a str>, combined: bool) -> Vec<ChangedFile> {
     let mut tokens = tokens.filter(|t| !t.is_empty());
     let mut files = Vec::new();
     while let Some(status) = tokens.next() {
-        let two = status.starts_with('R') || status.starts_with('C');
-        if two {
+        if !combined && (status.starts_with('R') || status.starts_with('C')) {
             tokens.next();
         }
         let Some(path) = tokens.next() else { break };
-        files.push(ChangedFile { path: path.to_string(), status: file_status(status) });
+        let status = if combined { FileStatus::Modified } else { file_status(status) };
+        files.push(ChangedFile { path: path.to_string(), status });
     }
     files
 }
 
-/// Parses `git log -z --name-status --format=%x1e%H%x1f%an%x1f%at%x1f%s`.
+/// Parses `git log -z --name-status --format=%x1e%H%x1f%P%x1f%an%x1f%at%x1f%s`.
 fn parse_out_commits(out: &str) -> Vec<OutCommit> {
     out.split('\x1e')
         .filter(|c| !c.is_empty())
         .filter_map(|chunk| {
             let (head, rest) = chunk.split_once('\0').unwrap_or((chunk, ""));
-            let mut f = head.splitn(4, '\x1f');
+            let mut f = head.splitn(5, '\x1f');
             let hash = f.next()?.to_string();
+            let merge = f.next()?.split_whitespace().count() > 1;
             let author = f.next()?.to_string();
             let time = f.next()?.parse().ok()?;
             let subject = f.next()?.to_string();
-            let files = parse_name_status(rest.trim_start_matches('\n').split('\0'));
+            let files = parse_name_status(rest.trim_start_matches('\n').split('\0'), merge);
             Some(OutCommit { hash, subject, author, time, files })
         })
         .collect()
@@ -455,7 +458,7 @@ fn parse_out_commits(out: &str) -> Vec<OutCommit> {
 fn name_status(work_tree: &Path, range: &[&str]) -> Result<Vec<ChangedFile>, String> {
     let mut args = vec!["diff", "--name-status", "-z", "-M", "--no-ext-diff"];
     args.extend(range);
-    Ok(parse_name_status(run(work_tree, &args)?.split('\0')))
+    Ok(parse_name_status(run(work_tree, &args)?.split('\0'), false))
 }
 
 /// Every file of HEAD as added, for a push that sends the whole history.
@@ -490,7 +493,7 @@ pub fn push_preview(work_tree: &Path) -> Result<PushPreview, String> {
         "--diff-merges=dense-combined",
         "-M",
         &cap,
-        "--format=%x1e%H%x1f%an%x1f%at%x1f%s",
+        "--format=%x1e%H%x1f%P%x1f%an%x1f%at%x1f%s",
     ];
     log.extend(&range);
     let commits = parse_out_commits(&run(work_tree, &log)?);
@@ -511,27 +514,19 @@ pub fn push_preview(work_tree: &Path) -> Result<PushPreview, String> {
         match bases.as_slice() {
             [] => all_files_added(work_tree)?,
             [one] => name_status(work_tree, &[one, "HEAD"])?,
-            many => union_from(work_tree, many)?,
+            _ => union_of(&commits),
         }
     };
     Ok(PushPreview { branch, remote, remote_branch, new_branch, commits, total, files })
 }
 
-/// The files of a push that builds on several commits the remote has: each
-/// one's diff to HEAD, newest base first; a path keeps the first status seen.
-fn union_from(work_tree: &Path, bases: &[&str]) -> Result<Vec<ChangedFile>, String> {
-    let mut order = vec!["rev-list", "--no-walk=sorted"];
-    order.extend(bases);
-    let sorted = run(work_tree, &order)?;
-    let mut files: Vec<ChangedFile> = Vec::new();
-    for base in sorted.lines() {
-        for f in name_status(work_tree, &[base, "HEAD"])? {
-            if !files.iter().any(|x| x.path == f.path) {
-                files.push(f);
-            }
-        }
-    }
-    Ok(files)
+/// The union of the commits' own files, newest first so the first status seen
+/// wins; a merge contributes only what it changed itself. Used when a push
+/// builds on several commits the remote has, so no single diff fits. Only the
+/// listed commits count, so past `PREVIEW_COMMITS` older files are missing.
+fn union_of(commits: &[OutCommit]) -> Vec<ChangedFile> {
+    let mut seen = std::collections::HashSet::new();
+    commits.iter().flat_map(|c| &c.files).filter(|f| seen.insert(f.path.as_str())).cloned().collect()
 }
 
 #[cfg(test)]
@@ -1092,7 +1087,8 @@ mod tests {
         run(d, &["merge", "-q", "--no-edit", "origin/side"]).unwrap();
         let p = push_preview(d).unwrap();
         assert_eq!(p.total, 2);
-        assert_eq!(sorted(&p.files), vec![entry("o.txt", FileStatus::Added), entry("w.txt", FileStatus::Added)]);
+        // o.txt is the remote's own; only what the outgoing commits changed counts.
+        assert_eq!(sorted(&p.files), vec![entry("w.txt", FileStatus::Added)]);
     }
 
     #[test]
@@ -1149,8 +1145,38 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         init(d.path());
         commit(d.path(), "a.txt", "a", "one");
-        assert!(push_preview(d.path()).is_err());
+        let no_remote = push_preview(d.path()).unwrap_err();
+        assert_eq!(Err(no_remote), push_args_for(d.path(), PushTags::None));
         run(d.path(), &["checkout", "-q", "--detach"]).unwrap();
-        assert!(push_preview(d.path()).is_err());
+        let detached = push_preview(d.path()).unwrap_err();
+        assert_eq!(Err(detached), push_args_for(d.path(), PushTags::None));
+    }
+
+    #[test]
+    fn preview_reads_a_merge_that_resolved_a_renamed_file() {
+        let (_b, work) = with_bare_origin();
+        let d = work.path();
+        // Long enough for git to see the renamed file as the same one.
+        let text = |t: &str| format!("{}{t}\n", "same line\n".repeat(20));
+        std::fs::write(d.join("a.txt"), text("base")).unwrap();
+        commit(d, "z.txt", "z", "z");
+        push(d, PushTags::None).unwrap();
+        run(d, &["switch", "-q", "-c", "side"]).unwrap();
+        run(d, &["mv", "a.txt", "c.txt"]).unwrap();
+        std::fs::write(d.join("c.txt"), text("theirs")).unwrap();
+        std::fs::write(d.join("z.txt"), "theirs").unwrap();
+        run(d, &["commit", "-q", "-a", "-m", "rename"]).unwrap();
+        run(d, &["switch", "-q", "main"]).unwrap();
+        std::fs::write(d.join("a.txt"), text("mine")).unwrap();
+        std::fs::write(d.join("z.txt"), "mine").unwrap();
+        run(d, &["commit", "-q", "-a", "-m", "edit"]).unwrap();
+        assert!(run(d, &["merge", "--no-edit", "side"]).is_err());
+        std::fs::write(d.join("c.txt"), text("merged")).unwrap();
+        std::fs::write(d.join("z.txt"), "merged").unwrap();
+        run(d, &["add", "-A"]).unwrap();
+        run(d, &["commit", "-q", "--no-edit"]).unwrap();
+        let p = push_preview(d).unwrap();
+        let merge = &p.commits[0];
+        assert_eq!(sorted(&merge.files), vec![entry("c.txt", FileStatus::Modified), entry("z.txt", FileStatus::Modified)]);
     }
 }
