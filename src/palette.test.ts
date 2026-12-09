@@ -843,6 +843,48 @@ describe("palette: ← and → fold the tree", () => {
     expect(shown()).toEqual(before);
   });
 
+  it("Ctrl⇧← hides every repo's worktrees and picks the repo, Ctrl⇧→ shows everything, merged groups too", async () => {
+    const w = world();
+    const wt = p("/h/wt/other-wt", 1, OTHER.path);
+    w.projects = [...w.projects, wt];
+    w.states[wt.path] = st(wt.path, { merged: false, ahead: 1 });
+    await opened(w);
+    down(1); // the dirty worktree of desk
+    const all = { ctrlKey: true, shiftKey: true };
+    expect(arrow("ArrowLeft", all)).toHaveBeenCalled();
+    expect(shown().slice(0, 2).map((r) => r.replace(/ ·.*/, ""))).toEqual(["> ▸ desk", "▸ other"]);
+    arrow("ArrowRight", all);
+    expect(shown().map((r) => r.match(/\b(desk|dirty|m1|m2|other-wt|other)\b/)?.[1] ?? (r.includes(t("palette.wtFold", { n: 2 })) ? "[m1,m2]" : "·")).slice(0, 7)).toEqual([
+      "desk",
+      "dirty",
+      "[m1,m2]",
+      "m1",
+      "m2",
+      "other",
+      "other-wt",
+    ]);
+    expect(shown()[0]).toMatch(/^> ▾ desk/);
+  });
+
+  it("with a query, Ctrl⇧← puts the worktrees found under their repo, Ctrl⇧→ and typing list them again", async () => {
+    await opened(world());
+    const all = { ctrlKey: true, shiftKey: true };
+    input.value = "m";
+    input.fire("input", {});
+    expect(shown().some((r) => /\bm1\b/.test(r))).toBe(true);
+    down(shown().findIndex((r) => /\bm1\b/.test(r)));
+    expect(arrow("ArrowLeft", all)).toHaveBeenCalled();
+    // m1 and m2 are found: desk stands for them, and is the picked row.
+    expect(shown().some((r) => /\bm[12]\b/.test(r))).toBe(false);
+    expect(shown().find((r) => /▸ desk/.test(r))).toMatch(/^> ▸ desk · worktree: 2/);
+    arrow("ArrowRight", all);
+    expect(shown().filter((r) => /\bm[12]\b/.test(r)).length).toBe(2);
+    arrow("ArrowLeft", all);
+    input.value = "m1";
+    input.fire("input", {});
+    expect(shown()[0]).toMatch(/^> m1/);
+  });
+
   it("with a modifier key held, they do nothing to the tree", async () => {
     await opened(world());
     for (const held of ["shiftKey", "altKey", "metaKey", "ctrlKey"]) {

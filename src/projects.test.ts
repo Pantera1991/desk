@@ -21,6 +21,24 @@ const projects = [
   p("/h/orphan-wt", 400, "/h/not-listed"),
 ];
 
+describe("rows rolled up", () => {
+  const fold = (rolled: boolean): FoldOptions => ({ state: () => undefined, busy: () => false, expanded: new Set(), rolled, now: 1000 });
+
+  it("with a query, worktrees that answer it go under their repo's row, also when the repo's name does not", () => {
+    const flat = rows(projects, "faq", fold(false)).map((r) => r.project.name);
+    expect(flat).toContain("shopmm-frontend-faq");
+    const rolled = rows(projects, "faq", fold(true));
+    expect(rolled.map((r) => r.project.name)).toEqual(["shopmm-frontend"]);
+    expect(rolled[0]).toMatchObject({ worktrees: 1, collapsed: true });
+    // A worktree whose repo is not listed stays a row of its own.
+    expect(rows(projects, "orphan", fold(true)).map((r) => r.project.name)).toEqual(["orphan-wt"]);
+  });
+
+  it("without a query it changes nothing", () => {
+    expect(rows(projects, "", fold(true))).toEqual(rows(projects, "", fold(false)));
+  });
+});
+
 describe("fuzzyScore", () => {
   it("prefers substring, then subsequence, rejects non-matches", () => {
     expect(fuzzyScore("crm", "mm-crm")).toBeGreaterThan(fuzzyScore("mcm", "mm-crm"));

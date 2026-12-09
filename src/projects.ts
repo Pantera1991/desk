@@ -32,6 +32,8 @@ export interface FoldOptions {
   expanded: Set<string>;
   /** Repos whose worktrees are hidden, group row too. */
   collapsed?: Set<string>;
+  /** With a query: worktrees that answer it go under their repo's row (⌘← in the palette). */
+  rolled?: boolean;
   now: number;
 }
 
@@ -92,13 +94,24 @@ export function rows(projects: Project[], query: string, fold?: FoldOptions): Ro
   const parentOf = (p: Project) => (p.worktreeOf ? byPath.get(p.worktreeOf) : undefined);
 
   if (query.trim()) {
-    return projects
+    const byScore = (a: Row, b: Row) => b.score - a.score || b.project.lastActiveMs - a.project.lastActiveMs;
+    const hits = projects
       .map((p): Row => {
         const parent = parentOf(p);
         return { project: p, parent, score: rank(query.trim(), p, parent), state: parent && fold?.state(p.path) };
       })
-      .filter((r) => r.score >= 0)
-      .sort((a, b) => b.score - a.score || b.project.lastActiveMs - a.project.lastActiveMs);
+      .filter((r) => r.score >= 0);
+    if (!fold?.rolled) return hits.sort(byScore);
+    // Rolled up: a repo stands for its worktrees that answer the query, with
+    // the best score among them, also when its own name does not answer it.
+    const repos = new Map<string, Row>();
+    for (const r of hits) if (!r.parent) repos.set(r.project.path, r);
+    for (const r of hits) {
+      if (!r.parent) continue;
+      const repo = repos.get(r.parent.path) ?? { project: r.parent, score: r.score };
+      repos.set(r.parent.path, { ...repo, score: Math.max(repo.score, r.score), worktrees: (repo.worktrees ?? 0) + 1, collapsed: true });
+    }
+    return [...repos.values()].sort(byScore);
   }
 
   const children = new Map<string, Project[]>();
