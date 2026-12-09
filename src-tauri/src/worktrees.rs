@@ -811,6 +811,8 @@ mod tests {
         assert_eq!(stashes(&main), "");
     }
 
+    // Read-only by Unix permission bits: nothing like it to set up on Windows.
+    #[cfg(unix)]
     #[test]
     fn a_stash_whose_removal_fails_says_the_changes_are_stashed() {
         let (_tmp, main) = repo();
