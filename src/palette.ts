@@ -16,6 +16,7 @@ import { OPENS_DAYS } from "./project-opens";
 import { ago, repoPaths, rows, shortPath, type Row } from "./projects";
 import { escapeHtml } from "./tile";
 import { choiceBox, toast } from "./ui";
+import { moveCaret } from "./caret";
 import { formatSize } from "./upload-view";
 import { confirmRemoval, worktreeMeta, type RemovalQueue, type RemoveKind, type WorktreeStore } from "./worktrees";
 import { keysIn } from "./keys";
@@ -628,6 +629,17 @@ export class Palette {
     this.moved = true;
   }
 
+  /** ← or → in the field: the caret moves (⇧ selects, ⌥ or Ctrl by words); any other chord is left alone. */
+  private caretKey(e: KeyboardEvent): void {
+    const word = PLATFORM === "mac" ? e.altKey : e.ctrlKey;
+    const other = PLATFORM === "mac" ? e.ctrlKey || e.metaKey : e.altKey || e.metaKey;
+    const { selectionStart: start, selectionEnd: end } = this.input;
+    if (other || start === null || end === null || start === undefined || end === undefined) return;
+    const sel = moveCaret(this.input.value, { start, end, direction: this.input.selectionDirection ?? "none" }, { step: e.key === "ArrowLeft" ? -1 : 1, extend: e.shiftKey, word });
+    this.input.setSelectionRange(sel.start, sel.end, sel.direction);
+    e.preventDefault();
+  }
+
   /** ⌘⌫: kill the session; without one, remove the worktree (or a repo's merged ones). */
   private removeKey(row: Row): void {
     const p = row.project;
@@ -688,6 +700,11 @@ export class Palette {
     } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !this.input.value.trim()) {
       // Nothing typed, so nothing for the caret to move over: the arrows fold the tree.
       this.foldKey(e.key === "ArrowRight");
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      // Text in the field: the arrow is the caret's. Left to the webview it
+      // types its own character (a box) into the field, so it is moved here.
+      this.caretKey(e);
+      return;
     } else if (e.key === "Enter" && (PLATFORM === "mac" ? e.metaKey : e.ctrlKey)) {
       const row = this.shown[this.selected];
       if (row) this.ctx.toggleAutostart(row.project.path, this.agent);
