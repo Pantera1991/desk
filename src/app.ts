@@ -35,6 +35,7 @@ import { label, mark, sizable, splitLine, watchDrag, type Box } from "./drag";
 import { Palette } from "./palette";
 import { pickColor, PROJECT_COLORS, projectColor } from "./projects";
 import { checkProgress, checkText, removalProgress, removalText, RemovalQueue, WorktreeStore, type CheckStep } from "./worktrees";
+import { ProjectSizes } from "./project-size";
 
 /** A worktree check shorter than this shows no card: it would only flash. */
 const CHECK_CARD_MS = 300;
@@ -124,6 +125,8 @@ export class App {
     size: (path) => api.worktreeSize(path),
     progress: (step) => this.showCheck(step),
   });
+  /** Project sizes for the palette, kept in localStorage between starts. */
+  private projectSizes = new ProjectSizes({ size: (path, skip) => api.projectSize(path, skip) }, localStorage);
   /** The card that says which worktree is being removed; null when none is. */
   private removalCard: ProgressCard | null = null;
   /** Worktrees are removed in the background, so ⌘P stays usable while git deletes gigabytes. */
@@ -377,6 +380,7 @@ export class App {
       cloneRepo: (repo, agent) => void this.cloneRepo(repo, agent),
       chat: (agent) => void this.openChat(agent),
       worktrees: this.worktrees,
+      sizes: this.projectSizes,
       isBusy: (path) => [...this.tiles.keys(), ...this.running].some((key) => parseKey(key).path === path),
       removals: this.removals,
     });

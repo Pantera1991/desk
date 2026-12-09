@@ -49,6 +49,7 @@
     "allow-git-switch",
     "allow-worktree-states",
     "allow-worktree-size",
+    "allow-project-size",
     "allow-worktree-remove",
     "allow-git-refs",
     "allow-git-log",

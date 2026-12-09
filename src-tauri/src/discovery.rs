@@ -13,6 +13,7 @@
 //!     pub is_git: bool,
 //!     pub worktree_of: Option<String>,// main repo path when `path` is a linked git worktree
 //!     pub claude_sessions: u32,       // number of *.jsonl transcripts for this cwd
+//!     pub remotes: Vec<Remote>,       // git remotes from the repo's config, origin first
 //! }
 //!
 //! pub struct DiscoverOptions {
@@ -39,6 +40,15 @@ pub struct Project {
     pub is_git: bool,
     pub worktree_of: Option<String>,
     pub claude_sessions: u32,
+    /// Where the repo comes from: its remotes, `origin` first; empty without git or remotes.
+    pub remotes: Vec<Remote>,
+}
+
+/// A git remote as the repo's `config` names it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Remote {
+    pub name: String,
+    pub url: String,
 }
 
 pub struct DiscoverOptions {
@@ -82,6 +92,82 @@ fn git_dir(path: &Path) -> Option<PathBuf> {
 fn is_repo(path: &Path) -> bool {
     fs::symlink_metadata(path.join(".git"))
         .is_ok_and(|metadata| metadata.is_dir() || metadata.is_file())
+}
+
+/// Remotes of the repo whose git directory is `git`, read from its `config`
+/// file (no `git` process); a linked worktree reads the main repo's through
+/// `commondir`.
+fn remotes_of(git: &Path) -> Vec<Remote> {
+    let common = fs::read_to_string(git.join("commondir"))
+        .map(|dir| git.join(dir.trim()))
+        .unwrap_or_else(|_| git.to_path_buf());
+    fs::read_to_string(common.join("config"))
+        .map(|config| parse_remotes(&config))
+        .unwrap_or_default()
+}
+
+/// The first `url` of each `[remote "name"]` (or old-style `[remote.name]`)
+/// section, `origin` first, the rest as the file lists them. Includes and
+/// `insteadOf` are not followed.
+fn parse_remotes(config: &str) -> Vec<Remote> {
+    let mut remotes: Vec<Remote> = Vec::new();
+    let mut section: Option<String> = None;
+    for line in config.lines() {
+        let line = line.trim();
+        if let Some(header) = line.strip_prefix('[') {
+            section = remote_section(header);
+            continue;
+        }
+        let Some(name) = &section else { continue };
+        let Some((key, value)) = line.split_once('=') else { continue };
+        if !key.trim().eq_ignore_ascii_case("url") || remotes.iter().any(|r| &r.name == name) {
+            continue;
+        }
+        let url = config_value(value);
+        if !url.is_empty() {
+            remotes.push(Remote { name: name.clone(), url });
+        }
+    }
+    if let Some(i) = remotes.iter().position(|r| r.name == "origin") {
+        let origin = remotes.remove(i);
+        remotes.insert(0, origin);
+    }
+    remotes
+}
+
+/// The remote a section header (after its `[`) names: `remote "origin"]` or
+/// `remote.origin]`; `None` for any other section.
+fn remote_section(header: &str) -> Option<String> {
+    let header = header.trim_start();
+    let end = header.find(|c: char| c.is_whitespace() || c == '.' || c == ']')?;
+    if !header[..end].eq_ignore_ascii_case("remote") {
+        return None;
+    }
+    let rest = &header[end..];
+    let name = match rest.strip_prefix('.') {
+        Some(dotted) => dotted.split(']').next()?,
+        None => {
+            let quoted = rest.trim_start().strip_prefix('"')?;
+            &quoted[..quoted.find('"')?]
+        }
+    };
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// A config value without its quotes and a trailing `#` / `;` comment.
+fn config_value(raw: &str) -> String {
+    let mut out = String::new();
+    let mut quoted = false;
+    let mut chars = raw.trim().chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => quoted = !quoted,
+            '\\' => out.extend(chars.next()),
+            '#' | ';' if !quoted => break,
+            _ => out.push(c),
+        }
+    }
+    out.trim().to_string()
 }
 
 fn scan_git(path: &Path, remaining: usize, found: &mut Vec<PathBuf>) {
@@ -172,6 +258,7 @@ fn add_project(
             is_git: is_repo(&path),
             worktree_of,
             claude_sessions: 0,
+            remotes: git.as_deref().map(remotes_of).unwrap_or_default(),
         }
     });
     project.last_active_ms = project.last_active_ms.max(activity);
@@ -404,5 +491,69 @@ mod tests {
             assert!(excluded_claude(Path::new(path), &opts.home));
         }
         assert!(!excluded_claude(Path::new("/tmp-project"), &opts.home));
+    }
+
+    fn remote(name: &str, url: &str) -> Remote {
+        Remote { name: name.into(), url: url.into() }
+    }
+
+    #[test]
+    fn parse_remotes_reads_sections_quotes_and_comments() {
+        let config = r#"
+[core]
+	bare = false
+[remote "upstream"]
+	url = https://github.com/u/r.git
+	fetch = +refs/heads/*:refs/remotes/upstream/*
+[branch "main"]
+	url = not-a-remote
+[Remote "origin"]
+	URL = "git@github.com:o/r.git" # the fork
+	url = https://second.example/ignored
+[remote.old]
+	url = /srv/git/r.git ; a comment
+"#;
+        assert_eq!(
+            parse_remotes(config),
+            [
+                remote("origin", "git@github.com:o/r.git"),
+                remote("upstream", "https://github.com/u/r.git"),
+                remote("old", "/srv/git/r.git"),
+            ]
+        );
+        assert!(parse_remotes("").is_empty());
+    }
+
+    #[test]
+    fn discover_reads_remotes_of_repo_and_worktree() {
+        let temp = tempfile::tempdir().unwrap();
+        let opts = options(temp.path(), 1);
+        let main = opts.home.join("main");
+        repo(&main);
+        fs::write(
+            main.join(".git/config"),
+            "[remote \"origin\"]\n\turl = git@github.com:o/r.git\n",
+        )
+        .unwrap();
+        let gitdir = main.join(".git/worktrees/b");
+        fs::create_dir_all(&gitdir).unwrap();
+        fs::write(gitdir.join("commondir"), "../..\n").unwrap();
+        let worktree = opts.home.join("b");
+        fs::create_dir(&worktree).unwrap();
+        fs::write(
+            worktree.join(".git"),
+            format!("gitdir: {}\n", gitdir.canonicalize().unwrap().display()),
+        )
+        .unwrap();
+        repo(&opts.home.join("bare"));
+        let projects = discover(&opts);
+        let by_name = |name: &str| projects.iter().find(|p| p.name == name).unwrap();
+        let origin = [remote("origin", "git@github.com:o/r.git")];
+        assert_eq!(by_name("main").remotes, origin);
+        assert_eq!(by_name("b").remotes, origin);
+        assert!(by_name("bare").remotes.is_empty());
+        let json = serde_json::to_value(by_name("main")).unwrap();
+        assert_eq!(json["remotes"][0]["name"], "origin");
+        assert_eq!(json["remotes"][0]["url"], "git@github.com:o/r.git");
     }
 }

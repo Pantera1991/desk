@@ -39,6 +39,7 @@ const COMMANDS: &[&str] = &[
     "git_switch",
     "worktree_states",
     "worktree_size",
+    "project_size",
     "worktree_remove",
     "git_refs",
     "git_log",
