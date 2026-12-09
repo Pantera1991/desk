@@ -31,7 +31,10 @@ export interface WorktreeState {
 }
 
 /** Sessions of a card one under another, side by side, or one at a time. */
-export type CardMode = "stack" | "row" | "tabs";
+/** Which tags a push carries: none, all, or those on the pushed commits. */
+export type PushTags = "none" | "all" | "follow";
+
+export type CardMode ="stack" | "row" | "tabs";
 
 export interface GrepHit {
   file: string;
@@ -897,10 +900,10 @@ export const api = {
   gitCheckout: (path: string, refname: string) => invoke<string>("git_checkout", { path, refname }),
   gitMerge: (path: string, refname: string) => invoke<string>("git_merge", { path, refname }),
   gitCreateBranch: (path: string, name: string) => invoke<string>("git_create_branch", { path, name }),
-  gitPush: (path: string) => invoke<string>("git_push", { path }),
+  gitPush: (path: string, tags: PushTags) => invoke<string>("git_push", { path, tags }),
   gitFetch: (path: string) => invoke<string>("git_fetch", { path }),
   /** The command line that pushes the current branch, to run in a terminal. */
-  gitPushCommand: (path: string) => invoke<string>("git_push_command", { path }),
+  gitPushCommand: (path: string, tags: PushTags) => invoke<string>("git_push_command", { path, tags }),
   /** The git window: make it or show and focus it; refused while desk is locked. */
   gitWindowOpen: () => invoke<void>("git_window_open"),
   /** The git window: hide it (its state is kept). */

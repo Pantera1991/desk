@@ -238,7 +238,7 @@ export class GitModel {
       case "newBranch":
         return api.gitCreateBranch(project, name as string);
       case "push":
-        return api.gitPush(project);
+        return api.gitPush(project, "none");
       case "fetch":
         return api.gitFetch(project);
     }

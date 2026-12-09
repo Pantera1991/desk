@@ -226,14 +226,56 @@ pub fn needs_terminal(stderr: &str, timed_out: bool) -> bool {
     timed_out || MARKERS.iter().any(|m| lower.contains(m))
 }
 
+/// Which tags a push carries: none, all of them, or only those on the pushed commits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PushTags {
+    None,
+    All,
+    Follow,
+}
+
+/// The remote and branch a local branch tracks (branch without `refs/heads/`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Upstream {
+    pub remote: String,
+    pub branch: String,
+}
+
+/// The upstream of a local branch, read by name so a remote containing a
+/// slash is not cut; None when it has none.
+pub fn upstream_of(work_tree: &Path, branch: &str) -> Result<Option<Upstream>, String> {
+    let r = format!("refs/heads/{branch}");
+    let out = run(work_tree, &["for-each-ref", "--format=%(upstream:remotename)%1f%(upstream:remoteref)", &r])?;
+    let line = out.trim_end_matches('\n');
+    Ok(line.split_once('\x1f').and_then(|(remote, rref)| {
+        let branch = rref.strip_prefix("refs/heads/").unwrap_or(rref);
+        (!remote.is_empty() && !branch.is_empty()).then(|| Upstream { remote: remote.to_string(), branch: branch.to_string() })
+    }))
+}
+
 /// Arguments of `git push` for the current branch: a plain `push` when it has
-/// an upstream, else `push -u <remote> <branch>`.
-pub fn push_args(branch: Option<&str>, upstream_remote: Option<&str>, remotes: &[String]) -> Result<Vec<String>, String> {
+/// an upstream and no tags are asked for, else the remote and refspec are named.
+pub fn push_args(
+    branch: Option<&str>,
+    upstream: Option<&Upstream>,
+    remotes: &[String],
+    tags: PushTags,
+) -> Result<Vec<String>, String> {
     let branch = branch
         .filter(|b| !b.starts_with('-'))
         .ok_or_else(|| tr!("HEAD nie jest na branchu".to_string(), "HEAD is not on a branch".to_string()))?;
-    if upstream_remote.is_some() {
-        return Ok(vec!["push".to_string()]);
+    let flag = match tags {
+        PushTags::None => None,
+        PushTags::All => Some("--tags"),
+        PushTags::Follow => Some("--follow-tags"),
+    };
+    let mut args = vec!["push".to_string()];
+    if let Some(up) = upstream {
+        if let Some(flag) = flag {
+            args.extend([up.remote.clone(), format!("{branch}:{}", up.branch), flag.to_string()]);
+        }
+        return Ok(args);
     }
     let remote = match remotes {
         [] => None,
@@ -241,25 +283,43 @@ pub fn push_args(branch: Option<&str>, upstream_remote: Option<&str>, remotes: &
         many => many.iter().find(|r| *r == "origin"),
     }
     .ok_or_else(|| tr!("brak remote do wypchnięcia".to_string(), "no remote to push to".to_string()))?;
-    Ok(vec!["push".to_string(), "-u".to_string(), remote.clone(), branch.to_string()])
+    args.extend(["-u".to_string(), remote.clone(), branch.to_string()]);
+    args.extend(flag.map(String::from));
+    Ok(args)
 }
 
-fn push_args_for(work_tree: &Path) -> Result<Vec<String>, String> {
-    let all = refs(work_tree)?;
-    let upstream = all
-        .head
-        .as_ref()
-        .and_then(|h| all.refs.iter().find(|r| r.kind == RefKind::Local && &r.short == h))
-        .and_then(|r| r.upstream.as_deref())
-        .map(|u| u.split_once('/').map_or(u, |(remote, _)| remote));
+/// Where a push of the current branch goes: (branch, remote, remote branch,
+/// whether the branch is new there, i.e. has no upstream yet). The one place
+/// that picks the remote.
+pub fn push_target(work_tree: &Path) -> Result<(String, String, String, bool), String> {
+    let (branch, upstream, remotes) = push_inputs(work_tree)?;
+    if let Some(up) = upstream {
+        return Ok((branch, up.remote, up.branch, false));
+    }
+    let args = push_args(Some(&branch), None, &remotes, PushTags::None)?;
+    // `push -u <remote> <branch>`
+    Ok((branch.clone(), args[2].clone(), branch, true))
+}
+
+fn push_inputs(work_tree: &Path) -> Result<(String, Option<Upstream>, Vec<String>), String> {
+    let head = refs(work_tree)?.head;
+    let branch = head
+        .filter(|b| !b.starts_with('-'))
+        .ok_or_else(|| tr!("HEAD nie jest na branchu".to_string(), "HEAD is not on a branch".to_string()))?;
+    let upstream = upstream_of(work_tree, &branch)?;
     let remotes: Vec<String> = run(work_tree, &["remote"])?.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
-    push_args(all.head.as_deref(), upstream, &remotes)
+    Ok((branch, upstream, remotes))
+}
+
+fn push_args_for(work_tree: &Path, tags: PushTags) -> Result<Vec<String>, String> {
+    let (branch, upstream, remotes) = push_inputs(work_tree)?;
+    push_args(Some(&branch), upstream.as_ref(), &remotes, tags)
 }
 
 /// The push as one line for a terminal; Err when a name would need quoting.
-pub fn push_command(work_tree: &Path) -> Result<String, String> {
-    let args = push_args_for(work_tree)?;
-    let safe = |s: &String| s.chars().all(|c| c.is_ascii_alphanumeric() || "._/-".contains(c));
+pub fn push_command(work_tree: &Path, tags: PushTags) -> Result<String, String> {
+    let args = push_args_for(work_tree, tags)?;
+    let safe = |s: &String| s.chars().all(|c| c.is_ascii_alphanumeric() || "._/-:".contains(c));
     if !args.iter().all(safe) {
         return Err(tr!("nazwa wymaga cudzysłowu".to_string(), "a name needs quoting".to_string()));
     }
@@ -291,8 +351,8 @@ fn network(work_tree: &Path, args: &[String], done: String) -> Outcome {
     Err(GitFailure { message, terminal: needs_terminal(&stderr, false) })
 }
 
-pub fn push(work_tree: &Path) -> Outcome {
-    let args = push_args_for(work_tree)?;
+pub fn push(work_tree: &Path, tags: PushTags) -> Outcome {
+    let args = push_args_for(work_tree, tags)?;
     network(work_tree, &args, tr!("Wypchnięto".to_string(), "Pushed".to_string()))
 }
 
@@ -592,15 +652,66 @@ mod tests {
     #[test]
     fn push_args_picks_the_remote() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        assert!(push_args(None, Some("origin"), &s(&["origin"])).is_err());
-        assert_eq!(push_args(Some("main"), Some("origin"), &s(&["origin"])).unwrap(), s(&["push"]));
+        let up = Upstream { remote: "origin".into(), branch: "main".into() };
+        let n = PushTags::None;
+        assert!(push_args(None, Some(&up), &s(&["origin"]), n).is_err());
+        assert_eq!(push_args(Some("main"), Some(&up), &s(&["origin"]), n).unwrap(), s(&["push"]));
         assert_eq!(
-            push_args(Some("a"), None, &s(&["up", "origin"])).unwrap(),
+            push_args(Some("a"), None, &s(&["up", "origin"]), n).unwrap(),
             s(&["push", "-u", "origin", "a"])
         );
-        assert_eq!(push_args(Some("a"), None, &s(&["up"])).unwrap(), s(&["push", "-u", "up", "a"]));
-        assert!(push_args(Some("a"), None, &s(&["x", "y"])).is_err());
-        assert!(push_args(Some("a"), None, &[]).is_err());
+        assert_eq!(push_args(Some("a"), None, &s(&["up"]), n).unwrap(), s(&["push", "-u", "up", "a"]));
+        assert!(push_args(Some("a"), None, &s(&["x", "y"]), n).is_err());
+        assert!(push_args(Some("a"), None, &[], n).is_err());
+    }
+
+    #[test]
+    fn push_args_with_tags() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let up = Upstream { remote: "origin".into(), branch: "main".into() };
+        let o = s(&["origin"]);
+        assert_eq!(push_args(Some("dev"), Some(&up), &o, PushTags::All).unwrap(), s(&["push", "origin", "dev:main", "--tags"]));
+        assert_eq!(
+            push_args(Some("dev"), Some(&up), &o, PushTags::Follow).unwrap(),
+            s(&["push", "origin", "dev:main", "--follow-tags"])
+        );
+        assert_eq!(
+            push_args(Some("dev"), None, &o, PushTags::Follow).unwrap(),
+            s(&["push", "-u", "origin", "dev", "--follow-tags"])
+        );
+        assert_eq!(push_args(Some("dev"), Some(&up), &o, PushTags::None).unwrap(), s(&["push"]));
+    }
+
+    #[test]
+    fn upstream_of_reads_a_remote_with_a_slash() {
+        let (_b, work) = with_bare_origin();
+        let d = work.path();
+        let fork = tempfile::tempdir().unwrap();
+        run(fork.path(), &["init", "-q", "--bare", "-b", "main"]).unwrap();
+        run(d, &["remote", "add", "my/fork", fork.path().to_str().unwrap()]).unwrap();
+        run(d, &["switch", "-q", "-c", "dev"]).unwrap();
+        assert_eq!(upstream_of(d, "dev").unwrap(), None);
+        run(d, &["push", "-q", "-u", "my/fork", "dev"]).unwrap();
+        assert_eq!(upstream_of(d, "dev").unwrap(), Some(Upstream { remote: "my/fork".into(), branch: "dev".into() }));
+    }
+
+    #[test]
+    fn push_with_tags_pushes_branch_and_tags() {
+        let (bare, work) = with_bare_origin();
+        let d = work.path();
+        commit(d, "t.txt", "t", "tagged");
+        run(d, &["tag", "-a", "v1", "-m", "v1"]).unwrap();
+        push(d, PushTags::Follow).unwrap();
+        assert!(run(bare.path(), &["rev-parse", "--verify", "refs/tags/v1"]).is_ok());
+        assert_eq!(rev(bare.path(), "main"), rev(d, "main"));
+    }
+
+    #[test]
+    fn push_command_names_the_tag_flag() {
+        let (_b, work) = with_bare_origin();
+        let d = work.path();
+        run(d, &["switch", "-q", "-c", "feat/a"]).unwrap();
+        assert_eq!(push_command(d, PushTags::All).unwrap(), "git push -u origin feat/a --tags");
     }
 
     /// A work repository on `main` with a bare repository as `origin`.
@@ -622,12 +733,12 @@ mod tests {
         let d = work.path();
         create_branch(d, "feat/a").unwrap();
         commit(d, "f.txt", "f", "feat");
-        push(d).unwrap();
+        push(d, PushTags::None).unwrap();
         assert!(run(bare.path(), &["rev-parse", "--verify", "refs/heads/feat/a"]).is_ok());
         let r = refs(d).unwrap();
         let a = r.refs.iter().find(|x| x.name == "refs/heads/feat/a").unwrap();
         assert_eq!(a.upstream.as_deref(), Some("origin/feat/a"));
-        push(d).unwrap();
+        push(d, PushTags::None).unwrap();
     }
 
     #[test]
@@ -639,7 +750,7 @@ mod tests {
         commit(other.path(), "o.txt", "o", "theirs");
         run(other.path(), &["push", "-q"]).unwrap();
         commit(work.path(), "w.txt", "w", "mine");
-        let e = push(work.path()).unwrap_err();
+        let e = push(work.path(), PushTags::None).unwrap_err();
         assert!(!e.terminal, "{e:?}");
         assert!(!e.message.is_empty());
     }
@@ -661,9 +772,9 @@ mod tests {
         let (_b, work) = with_bare_origin();
         let d = work.path();
         run(d, &["switch", "-q", "-c", "a$b"]).unwrap();
-        assert!(push_command(d).is_err());
+        assert!(push_command(d, PushTags::None).is_err());
         run(d, &["switch", "-q", "-c", "feat/a"]).unwrap();
-        assert_eq!(push_command(d).unwrap(), "git push -u origin feat/a");
+        assert_eq!(push_command(d, PushTags::None).unwrap(), "git push -u origin feat/a");
     }
 
     #[test]

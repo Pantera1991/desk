@@ -1012,8 +1012,8 @@ fn git_create_branch(path: String, name: String) -> git_actions::Outcome {
 }
 
 #[tauri::command(async)]
-fn git_push(path: String) -> git_actions::Outcome {
-    git_actions::push(Path::new(&path))
+fn git_push(path: String, tags: git_actions::PushTags) -> git_actions::Outcome {
+    git_actions::push(Path::new(&path), tags)
 }
 
 #[tauri::command(async)]
@@ -1022,8 +1022,8 @@ fn git_fetch(path: String) -> git_actions::Outcome {
 }
 
 #[tauri::command(async)]
-fn git_push_command(path: String) -> Result<String, String> {
-    git_actions::push_command(Path::new(&path))
+fn git_push_command(path: String, tags: git_actions::PushTags) -> Result<String, String> {
+    git_actions::push_command(Path::new(&path), tags)
 }
 
 #[tauri::command]

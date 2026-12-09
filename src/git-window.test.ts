@@ -7,7 +7,7 @@ const m = vi.hoisted(() => ({
   listeners: new Map<string, (e: { payload: unknown }) => void>(),
   gitWindowOpen: vi.fn(() => Promise.resolve()),
   gitWindowHide: vi.fn(() => Promise.resolve()),
-  gitPushCommand: vi.fn((_p: string) => Promise.resolve("git push")),
+  gitPushCommand: vi.fn((_p: string, _t: string) => Promise.resolve("git push")),
   toast: vi.fn(),
 }));
 
@@ -22,7 +22,7 @@ vi.mock("./api", () => ({
   api: {
     gitWindowOpen: () => m.gitWindowOpen(),
     gitWindowHide: () => m.gitWindowHide(),
-    gitPushCommand: (p: string) => m.gitPushCommand(p),
+    gitPushCommand: (p: string, t: string) => m.gitPushCommand(p, t),
   },
 }));
 vi.mock("./ui", () => ({ toast: (...a: unknown[]) => m.toast(...a) }));
@@ -236,7 +236,7 @@ describe("GitWindowLink", () => {
     const { c } = await make();
     say({ op: "pushInTerminal", project: "/p" });
     await flush();
-    expect(m.gitPushCommand).toHaveBeenCalledWith("/p");
+    expect(m.gitPushCommand).toHaveBeenCalledWith("/p", "none");
     expect(c.runInTerminal).toHaveBeenCalledWith("/p", "git push");
   });
 
