@@ -11,6 +11,7 @@ const state = (over: Partial<SessionState> = {}): SessionState => ({
   detail: null,
   background: 0,
   running: null,
+  tasks: [],
   sessionId: "c1",
   prompt: "dodaj zegar do paska",
   transcript: "/t/c1.jsonl",

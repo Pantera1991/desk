@@ -36,11 +36,14 @@ The state file holds the last event only, so the page keeps what must outlive on
   counts: `shell`, `subagent`, `workflow`, `teammate`, `cloud session`, `MCP task`, and a
   `monitor` set on a command. A monitor without one (Claude Code arms it on every artifact it
   publishes) and a kind desk does not know only stand by, for as long as the session lives.
-  Work left running is not a state: the turn is over and the answer is the user's to read, so
-  the tile is "done" or idle as after any turn, with a ◐ beside the state, named by the first
-  task in the tooltip. The mark goes with the next prompt and comes back if the next `Stop`
-  still lists work. No event tells that a background task ended; Claude is woken by it and
-  the next events (a tool, or only the `Stop`) move the state on.
+  Work the turn started is not over: Claude is woken by its result, so the tile goes on as
+  working (from the time the turn began) with a ◐ beside the state, named by the first task in
+  the tooltip. A task the user's next turn leaves running too is not waited for (a dev server):
+  desk keeps the tasks' names (`id`, else type and command) from one `Stop` to the next, and a
+  session left with only such tasks is "done" like any other, then "background" once its tile
+  is looked at. The footer counts those sessions. No event tells that a background task
+  ended; Claude is woken by it and the next events (a tool, or only the `Stop`) move the
+  state on.
 - **What it is about** (`detail`, one line): the tool and its input from `PostToolUse` and
   `PermissionRequest` (`tool_name`, and the first of `command`, `file_path`, `pattern`, `url`,
   `query`, `description`, `prompt` in `tool_input`), the first line of `last_assistant_message`

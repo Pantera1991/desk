@@ -1024,8 +1024,15 @@ html.dragging-card .tile .term {
   color: var(--working);
 }
 
-.st-bg[hidden] {
+.st-bg[hidden],
+:is(.tile, .card-tab, .strip-tab).state-background .st-bg {
   display: none;
+}
+
+/* its answer was read; what it left running only stands by */
+:is(.tile, .card-tab, .strip-tab, .mini).state-background .st::before {
+  content: "◐";
+  color: var(--working);
 }
 
 :is(.tile, .card-tab, .strip-tab, .mini).state-waiting .st::before {
@@ -1406,6 +1413,10 @@ html.dragging-card .tile .term {
 
 .c-working {
   color: var(--working);
+}
+
+.c-background {
+  color: color-mix(in srgb, var(--working) 70%, var(--dim));
 }
 
 .c-done {
