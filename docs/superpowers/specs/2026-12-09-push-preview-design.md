@@ -80,3 +80,13 @@ PhpStormie (okno „Push Commits”). Dziś push z menu brancha wypycha od razu,
 
 Nazwy komend i typów, dokładny wygląd dialogu w granicach zrzutu z PhpStorma, ikony plików
 (wystarczą kolory stanu), sortowanie w drzewie (foldery, potem pliki, alfabetycznie).
+
+## Decyzje po przeglądzie (decyzje: Claude)
+
+- Push zawsze jawnie: `git push [-u] <remote> <branch>`. Remote z `pushRemote` /
+  `remote.pushDefault` / upstreamu (albo reguła origin), branch docelowy zawsze o tej samej
+  nazwie co lokalny; `-u` tylko bez upstreamu. Podgląd pokazuje dokładnie to, co pójdzie.
+  Zmienia zasadę ze specu okna gita (z upstreamem samo `git push`), bo przy upstreamie o innej
+  nazwie (`git switch -c feat origin/main`) push z tagami wysłałby `feat` na zdalny `main`.
+- „Nowy” znaczy: na remote nie ma jeszcze tego brancha; nowy branch bez nowych commitów też da
+  się wypchnąć.

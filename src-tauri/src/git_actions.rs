@@ -254,48 +254,52 @@ pub fn upstream_of(work_tree: &Path, branch: &str) -> Result<Option<Upstream>, S
     }))
 }
 
-/// Arguments of `git push` for the current branch: a plain `push` when it has
-/// an upstream and no tags are asked for, else the remote and refspec are named.
-pub fn push_args(
-    branch: Option<&str>,
-    upstream: Option<&Upstream>,
-    remotes: &[String],
-    tags: PushTags,
-) -> Result<Vec<String>, String> {
-    let branch = branch
-        .filter(|b| !b.starts_with('-'))
-        .ok_or_else(|| tr!("HEAD nie jest na branchu".to_string(), "HEAD is not on a branch".to_string()))?;
-    let flag = match tags {
-        PushTags::None => None,
-        PushTags::All => Some("--tags"),
-        PushTags::Follow => Some("--follow-tags"),
-    };
+/// Where a push of the current branch goes. The preview shows it and the push
+/// uses it, so both always agree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushTarget {
+    pub branch: String,
+    pub remote: String,
+    /// Always `branch`: a push never writes a differently-named remote branch.
+    pub remote_branch: String,
+    /// The remote has no such branch yet (no `refs/remotes/<remote>/<branch>`).
+    pub new_branch: bool,
+    /// The branch tracks a branch of a remote (not of `.`), so `-u` is not needed.
+    pub has_upstream: bool,
+}
+
+/// Arguments of `git push` to `t`, always explicit:
+/// `push [-u] <remote> <branch> [--tags|--follow-tags]`, `-u` only without an upstream.
+pub fn push_args(t: &PushTarget, tags: PushTags) -> Vec<String> {
     let mut args = vec!["push".to_string()];
-    if let Some(up) = upstream {
-        if let Some(flag) = flag {
-            args.extend([up.remote.clone(), format!("{branch}:{}", up.branch), flag.to_string()]);
-        }
-        return Ok(args);
+    if !t.has_upstream {
+        args.push("-u".to_string());
     }
-    let remote = pick_remote(remotes)?;
-    args.extend(["-u".to_string(), remote.clone(), branch.to_string()]);
-    args.extend(flag.map(String::from));
-    Ok(args)
+    args.extend([t.remote.clone(), t.branch.clone()]);
+    match tags {
+        PushTags::None => {}
+        PushTags::All => args.push("--tags".to_string()),
+        PushTags::Follow => args.push("--follow-tags".to_string()),
+    }
+    args
 }
 
-/// Where a push of the current branch goes: (branch, remote, remote branch,
-/// whether the branch is new there, i.e. has no upstream yet). The one place
-/// that picks the remote.
-pub fn push_target(work_tree: &Path) -> Result<(String, String, String, bool), String> {
+/// Where a push of the current branch goes. The remote is git's push remote
+/// (`branch.<b>.pushRemote`, `remote.pushDefault`, then the upstream's remote),
+/// or by `pick_remote` when there is none or it is `.`; the remote branch is
+/// named like the local one. The one place that picks the remote.
+pub fn push_target(work_tree: &Path) -> Result<PushTarget, String> {
     let (branch, upstream, remotes) = push_inputs(work_tree)?;
-    if let Some(up) = upstream {
-        return Ok((branch, up.remote, up.branch, false));
-    }
-    let remote = pick_remote(&remotes)?.clone();
-    Ok((branch.clone(), remote, branch, true))
+    let head = format!("refs/heads/{branch}");
+    let configured = run(work_tree, &["for-each-ref", "--format=%(push:remotename)", &head])?.trim().to_string();
+    let remote = if configured.is_empty() || configured == "." { pick_remote(&remotes)?.clone() } else { configured };
+    let tracking = format!("refs/remotes/{remote}/{branch}");
+    let new_branch = run(work_tree, &["rev-parse", "-q", "--verify", &tracking]).is_err();
+    let has_upstream = upstream.is_some_and(|u| u.remote != ".");
+    Ok(PushTarget { remote_branch: branch.clone(), branch, remote, new_branch, has_upstream })
 }
 
-/// The remote a branch without an upstream goes to: the only one, else `origin`.
+/// The remote a branch goes to when git names none: the only one, else `origin`.
 fn pick_remote(remotes: &[String]) -> Result<&String, String> {
     match remotes {
         [] => None,
@@ -316,16 +320,13 @@ fn push_inputs(work_tree: &Path) -> Result<(String, Option<Upstream>, Vec<String
 }
 
 fn push_args_for(work_tree: &Path, tags: PushTags) -> Result<Vec<String>, String> {
-    let (branch, remote, remote_branch, new) = push_target(work_tree)?;
-    // The remote is already chosen, so it is the only candidate left.
-    let upstream = (!new).then(|| Upstream { remote: remote.clone(), branch: remote_branch });
-    push_args(Some(&branch), upstream.as_ref(), &[remote], tags)
+    Ok(push_args(&push_target(work_tree)?, tags))
 }
 
 /// The push as one line for a terminal; Err when a name would need quoting.
 pub fn push_command(work_tree: &Path, tags: PushTags) -> Result<String, String> {
     let args = push_args_for(work_tree, tags)?;
-    let safe = |s: &String| s.chars().all(|c| c.is_ascii_alphanumeric() || "._/-:".contains(c));
+    let safe = |s: &String| s.chars().all(|c| c.is_ascii_alphanumeric() || "._/-".contains(c));
     if !args.iter().all(safe) {
         return Err(tr!("nazwa wymaga cudzysłowu".to_string(), "a name needs quoting".to_string()));
     }
@@ -456,14 +457,17 @@ fn parse_out_commits(out: &str) -> Vec<OutCommit> {
 }
 
 fn name_status(work_tree: &Path, range: &[&str]) -> Result<Vec<ChangedFile>, String> {
-    let mut args = vec!["diff", "--name-status", "-z", "-M", "--no-ext-diff"];
+    // `--no-relative`: paths from the repository root even with `diff.relative`.
+    let mut args = vec!["diff", "--no-relative", "--name-status", "-z", "-M", "--no-ext-diff"];
     args.extend(range);
     Ok(parse_name_status(run(work_tree, &args)?.split('\0'), false))
 }
 
 /// Every file of HEAD as added, for a push that sends the whole history.
 fn all_files_added(work_tree: &Path) -> Result<Vec<ChangedFile>, String> {
-    let out = run(work_tree, &["ls-tree", "-r", "--name-only", "-z", "HEAD"])?;
+    // `--full-tree`: paths from the repository root, like `log` and `diff`,
+    // also when the project is a subfolder of the repository.
+    let out = run(work_tree, &["ls-tree", "-r", "--full-tree", "--name-only", "-z", "HEAD"])?;
     Ok(out
         .split('\0')
         .filter(|p| !p.is_empty())
@@ -473,9 +477,10 @@ fn all_files_added(work_tree: &Path) -> Result<Vec<ChangedFile>, String> {
 
 /// What a push of the current branch would send. Read-only.
 pub fn push_preview(work_tree: &Path) -> Result<PushPreview, String> {
-    let (branch, remote, remote_branch, new_branch) = push_target(work_tree)?;
+    let PushTarget { branch, remote, remote_branch, new_branch, .. } = push_target(work_tree)?;
+    // What the push updates; without it, everything the remote lacks.
     let tracking = format!("refs/remotes/{remote}/{remote_branch}");
-    let has_tracking = !new_branch && run(work_tree, &["rev-parse", "-q", "--verify", &tracking]).is_ok();
+    let has_tracking = !new_branch;
     let range: Vec<String> = if has_tracking {
         vec![format!("{tracking}..HEAD")]
     } else {
@@ -489,6 +494,7 @@ pub fn push_preview(work_tree: &Path) -> Result<PushPreview, String> {
         "--no-show-signature",
         "--encoding=UTF-8",
         "-z",
+        "--no-relative",
         "--name-status",
         "--diff-merges=dense-combined",
         "-M",
@@ -818,36 +824,29 @@ mod tests {
     }
 
     #[test]
-    fn push_args_picks_the_remote() {
+    fn pick_remote_takes_the_only_one_else_origin() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        let up = Upstream { remote: "origin".into(), branch: "main".into() };
-        let n = PushTags::None;
-        assert!(push_args(None, Some(&up), &s(&["origin"]), n).is_err());
-        assert_eq!(push_args(Some("main"), Some(&up), &s(&["origin"]), n).unwrap(), s(&["push"]));
-        assert_eq!(
-            push_args(Some("a"), None, &s(&["up", "origin"]), n).unwrap(),
-            s(&["push", "-u", "origin", "a"])
-        );
-        assert_eq!(push_args(Some("a"), None, &s(&["up"]), n).unwrap(), s(&["push", "-u", "up", "a"]));
-        assert!(push_args(Some("a"), None, &s(&["x", "y"]), n).is_err());
-        assert!(push_args(Some("a"), None, &[], n).is_err());
+        assert_eq!(pick_remote(&s(&["up", "origin"])).unwrap(), "origin");
+        assert_eq!(pick_remote(&s(&["up"])).unwrap(), "up");
+        assert!(pick_remote(&s(&["x", "y"])).is_err());
+        assert!(pick_remote(&[]).is_err());
     }
 
     #[test]
-    fn push_args_with_tags() {
+    fn push_args_are_always_explicit() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        let up = Upstream { remote: "origin".into(), branch: "main".into() };
-        let o = s(&["origin"]);
-        assert_eq!(push_args(Some("dev"), Some(&up), &o, PushTags::All).unwrap(), s(&["push", "origin", "dev:main", "--tags"]));
-        assert_eq!(
-            push_args(Some("dev"), Some(&up), &o, PushTags::Follow).unwrap(),
-            s(&["push", "origin", "dev:main", "--follow-tags"])
-        );
-        assert_eq!(
-            push_args(Some("dev"), None, &o, PushTags::Follow).unwrap(),
-            s(&["push", "-u", "origin", "dev", "--follow-tags"])
-        );
-        assert_eq!(push_args(Some("dev"), Some(&up), &o, PushTags::None).unwrap(), s(&["push"]));
+        let t = |has_upstream: bool| PushTarget {
+            branch: "dev".into(),
+            remote: "origin".into(),
+            remote_branch: "dev".into(),
+            new_branch: false,
+            has_upstream,
+        };
+        assert_eq!(push_args(&t(true), PushTags::None), s(&["push", "origin", "dev"]));
+        assert_eq!(push_args(&t(true), PushTags::All), s(&["push", "origin", "dev", "--tags"]));
+        assert_eq!(push_args(&t(true), PushTags::Follow), s(&["push", "origin", "dev", "--follow-tags"]));
+        assert_eq!(push_args(&t(false), PushTags::None), s(&["push", "-u", "origin", "dev"]));
+        assert_eq!(push_args(&t(false), PushTags::Follow), s(&["push", "-u", "origin", "dev", "--follow-tags"]));
     }
 
     #[test]
@@ -883,19 +882,27 @@ mod tests {
     }
 
     #[test]
-    fn push_command_with_upstream_and_tags_names_the_refspec() {
+    fn push_command_with_upstream_and_tags_names_remote_and_branch() {
         let (_b, work) = with_bare_origin();
-        assert_eq!(push_command(work.path(), PushTags::All).unwrap(), "git push origin main:main --tags");
+        assert_eq!(push_command(work.path(), PushTags::All).unwrap(), "git push origin main --tags");
     }
 
     #[test]
-    fn push_target_picks_upstream_else_the_rule() {
+    fn push_target_picks_the_push_remote_else_the_rule() {
         let (_b, work) = with_bare_origin();
         let d = work.path();
-        let t = |b: &str, r: &str, rb: &str, n: bool| (b.to_string(), r.to_string(), rb.to_string(), n);
-        assert_eq!(push_target(d).unwrap(), t("main", "origin", "main", false));
+        let t = |b: &str, new_branch: bool, has_upstream: bool| PushTarget {
+            branch: b.into(),
+            remote: "origin".into(),
+            remote_branch: b.into(),
+            new_branch,
+            has_upstream,
+        };
+        assert_eq!(push_target(d).unwrap(), t("main", false, true));
         run(d, &["switch", "-q", "-c", "feat/a"]).unwrap();
-        assert_eq!(push_target(d).unwrap(), t("feat/a", "origin", "feat/a", true));
+        assert_eq!(push_target(d).unwrap(), t("feat/a", true, false));
+        run(d, &["switch", "-q", "-c", "feat/b", "origin/main"]).unwrap();
+        assert_eq!(push_target(d).unwrap(), t("feat/b", true, true));
     }
 
     /// A work repository on `main` with a bare repository as `origin`.
@@ -923,6 +930,115 @@ mod tests {
         let a = r.refs.iter().find(|x| x.name == "refs/heads/feat/a").unwrap();
         assert_eq!(a.upstream.as_deref(), Some("origin/feat/a"));
         push(d, PushTags::None).unwrap();
+    }
+
+    /// `feat` made from `origin/main`, so it tracks the remote `main`, with
+    /// one commit of its own. Returns (bare, work).
+    fn feat_tracking_origin_main() -> (tempfile::TempDir, tempfile::TempDir) {
+        let (bare, work) = with_bare_origin();
+        let d = work.path();
+        run(d, &["switch", "-q", "-c", "feat", "origin/main"]).unwrap();
+        assert_eq!(upstream_of(d, "feat").unwrap(), Some(Upstream { remote: "origin".into(), branch: "main".into() }));
+        commit(d, "f.txt", "f", "feat");
+        (bare, work)
+    }
+
+    #[test]
+    fn push_with_tags_never_writes_a_differently_named_branch() {
+        let (bare, work) = feat_tracking_origin_main();
+        let main_before = rev(bare.path(), "main");
+        push(work.path(), PushTags::All).unwrap();
+        assert_eq!(rev(bare.path(), "main"), main_before);
+        assert_eq!(rev(bare.path(), "refs/heads/feat"), rev(work.path(), "feat"));
+    }
+
+    #[test]
+    fn push_of_a_branch_tracking_another_name_creates_its_own() {
+        let (bare, work) = feat_tracking_origin_main();
+        let main_before = rev(bare.path(), "main");
+        push(work.path(), PushTags::None).unwrap();
+        assert_eq!(rev(bare.path(), "main"), main_before);
+        assert_eq!(rev(bare.path(), "refs/heads/feat"), rev(work.path(), "feat"));
+    }
+
+    #[test]
+    fn preview_of_a_branch_tracking_another_name() {
+        let (_b, work) = feat_tracking_origin_main();
+        let p = push_preview(work.path()).unwrap();
+        assert_eq!((p.branch.as_str(), p.remote.as_str(), p.remote_branch.as_str()), ("feat", "origin", "feat"));
+        assert!(p.new_branch);
+        assert_eq!(p.total, 1);
+    }
+
+    #[test]
+    fn push_honours_push_remote() {
+        let (bare, work) = with_bare_origin();
+        let d = work.path();
+        let fork = tempfile::tempdir().unwrap();
+        run(fork.path(), &["init", "-q", "--bare", "-b", "main"]).unwrap();
+        run(d, &["remote", "add", "fork", fork.path().to_str().unwrap()]).unwrap();
+        run(d, &["config", "branch.main.pushRemote", "fork"]).unwrap();
+        let origin_before = rev(bare.path(), "main");
+        commit(d, "m.txt", "m", "mine");
+        let p = push_preview(d).unwrap();
+        assert_eq!((p.remote.as_str(), p.remote_branch.as_str()), ("fork", "main"));
+        push(d, PushTags::None).unwrap();
+        assert_eq!(rev(fork.path(), "main"), rev(d, "main"));
+        assert_eq!(rev(bare.path(), "main"), origin_before);
+    }
+
+    #[test]
+    fn push_of_a_branch_tracking_a_local_one_goes_to_the_remote() {
+        let (bare, work) = with_bare_origin();
+        let d = work.path();
+        run(d, &["switch", "-q", "-c", "dev"]).unwrap();
+        run(d, &["branch", "-q", "--set-upstream-to=main"]).unwrap();
+        commit(d, "d.txt", "d", "dev");
+        let main_before = rev(d, "main");
+        let p = push_preview(d).unwrap();
+        assert_eq!((p.remote.as_str(), p.remote_branch.as_str()), ("origin", "dev"));
+        assert!(p.new_branch);
+        push(d, PushTags::All).unwrap();
+        assert_eq!(rev(d, "main"), main_before);
+        assert_eq!(rev(bare.path(), "refs/heads/dev"), rev(d, "dev"));
+    }
+
+    #[test]
+    fn a_new_branch_without_commits_can_be_previewed_and_pushed() {
+        let (bare, work) = with_bare_origin();
+        let d = work.path();
+        create_branch(d, "feat/empty").unwrap();
+        let p = push_preview(d).unwrap();
+        assert!(p.new_branch);
+        assert_eq!(p.total, 0);
+        assert!(p.commits.is_empty() && p.files.is_empty());
+        push(d, PushTags::None).unwrap();
+        assert_eq!(rev(bare.path(), "refs/heads/feat/empty"), rev(d, "main"));
+    }
+
+    #[test]
+    fn preview_from_a_subfolder_lists_paths_from_the_repo_root() {
+        let d = tempfile::tempdir().unwrap();
+        let d = d.path();
+        init(d);
+        std::fs::create_dir(d.join("sub")).unwrap();
+        commit(d, "sub/a.txt", "a", "one");
+        commit(d, "top.txt", "t", "two");
+        let bare = tempfile::tempdir().unwrap();
+        run(bare.path(), &["init", "-q", "--bare", "-b", "main"]).unwrap();
+        run(d, &["remote", "add", "origin", bare.path().to_str().unwrap()]).unwrap();
+        // Would make `log` and `diff` cut the paths to the subfolder.
+        run(d, &["config", "diff.relative", "true"]).unwrap();
+        let sub = d.join("sub");
+        let p = push_preview(&sub).unwrap();
+        assert_eq!(sorted(&p.files), vec![entry("sub/a.txt", FileStatus::Added), entry("top.txt", FileStatus::Added)]);
+        assert_eq!(sorted(&p.commits[0].files), vec![entry("top.txt", FileStatus::Added)]);
+        push(&sub, PushTags::None).unwrap();
+        commit(d, "sub/a.txt", "b", "three");
+        commit(d, "top.txt", "u", "four");
+        let p = push_preview(&sub).unwrap();
+        assert_eq!(sorted(&p.files), vec![entry("sub/a.txt", FileStatus::Modified), entry("top.txt", FileStatus::Modified)]);
+        assert_eq!(sorted(&p.commits[0].files), vec![entry("top.txt", FileStatus::Modified)]);
     }
 
     #[test]
