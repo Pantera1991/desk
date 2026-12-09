@@ -1,5 +1,20 @@
 # Zmiany
 
+## 0.3.1 (2026-12-09)
+
+- **Zakładka „Wersja” w Opcjach.** Ostatnia zakładka Opcji mówi, który desk masz i czy jest
+  nowszy (sekcja „Aktualizacje” przeszła tu z „Ogólne”), a pod spodem pokazuje 10 ostatnich
+  zmian: pięć w całości, pięć zwiniętych do tytułu. Kliknięcie rozwija wpis, „Pokaż wszystko”
+  rozwija wszystkie, a „Wszystkie wydania na GitHubie” otwiera stronę Releases.
+- **Sesja z zadaniem w tle dalej „pracuje”.** Gdy tura zostawia nowe zadanie w tle (np.
+  `gh run watch`), kafelek zostaje na „pracuje” i czas biegnie dalej, bo Claude sam wróci
+  z wynikiem; ◐ z nazwą zadania stoi obok chipa. Zadanie, które przetrwało kolejny prompt
+  (serwer dev), nie trzyma sesji: kończy się ona na „gotowe”, a po obejrzeniu pokazuje „w tle”
+  zamiast „bezczynna”. Dolny pasek liczy sesje „w tle”.
+- **← i → przesuwają kursor w ⌘P.** Przy wpisanym tekście strzałki wpisywały do pola kwadracik
+  zamiast przesuwać kursor. Teraz ← i → idą o znak, z `⇧` zaznaczają, a z `⌥` (poza macOS
+  z `Ctrl`) skaczą o słowo. Przy pustym polu dalej zwijają drzewo.
+
 ## 0.3.0 (2026-12-09)
 
 - **Widoki w ⌘P.** Po lewej stronie palety stoi szyna widoków z licznikami: Wszystkie, Aktywne
