@@ -1,5 +1,18 @@
 # Zmiany
 
+## Niewydane
+
+- **Usuwanie worktree nie blokuje już ⌘P.** Po potwierdzeniu paleta od razu wraca do pracy, a
+  worktree usuwają się w tle, jeden po drugim; kolejne ⌘⌫ dopisuje następne do trwającej
+  kolejki. Worktree w kolejce ma w palecie znacznik „usuwanie”, nie da się go otworzyć, a jego
+  wiersz znika, gdy tylko folder zniknie z dysku. Wcześniej paleta nie reagowała na klawisze
+  do końca całej serii, a desk przerywał gita po 30 sekundach, także w środku kasowania
+  dużego folderu; teraz czeka do 30 minut.
+- **Pasek postępu przy worktree.** W rogu stoi karta „Usuwam worktree 3/7: nazwa” z animowanym
+  paskiem: wypełnienie pokazuje, ile już usunięto, i powoli przesuwa się w trakcie kasowania
+  kolejnego. Taka sama karta pojawia się, gdy ⌘P sprawdza, które worktree są scalone, i liczy
+  ich rozmiar; krótkie sprawdzenie jej nie pokazuje.
+
 ## 0.2.17 (2026-12-08)
 
 - **Sprzątanie worktree z palety.** W ⌘P wiersz worktree pokazuje gałąź, liczbę zmian, commity

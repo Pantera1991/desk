@@ -12,7 +12,7 @@ vi.mock("./tile", () => ({ escapeHtml: (s: string) => s.replace(/&/g, "&amp;").r
 
 import { setLanguage, t } from "./i18n";
 import { Palette, type PaletteContext } from "./palette";
-import { WorktreeStore } from "./worktrees";
+import { RemovalQueue, WorktreeStore, type RemovalStep } from "./worktrees";
 
 const DAY = 86_400_000;
 
@@ -82,6 +82,14 @@ interface World {
   loads: number;
   /** When set, the states wait for `release()`. */
   hold?: Promise<void>;
+  /** When set, every removal waits for it: git is still deleting. */
+  slow?: Promise<void>;
+  /** The same, for one path. */
+  gates: Record<string, Promise<void>>;
+  steps: (RemovalStep | null)[];
+  /** What the app does with the queue's news: tell the palette. */
+  onRemoved?: (path: string) => void;
+  onDrained?: () => void;
 }
 
 function world(): World {
@@ -98,6 +106,8 @@ function world(): World {
     removed: [],
     forgotten: [],
     loads: 0,
+    steps: [],
+    gates: {},
   };
 }
 
@@ -130,11 +140,23 @@ function context(w: World): PaletteContext {
       size: async () => 1024,
     }),
     isBusy: (path) => w.busy.has(path) || w.running.has(path),
-    removeWorktree: async (path, expectMerged) => {
-      w.removed.push([path, expectMerged]);
-      w.projects = w.projects.filter((x) => x.path !== path);
-    },
-    forgetProject: (path) => void w.forgotten.push(path),
+    removals: new RemovalQueue({
+      remove: async (path, expectMerged) => {
+        await w.slow;
+        await w.gates[path];
+        w.removed.push([path, expectMerged]);
+        w.projects = w.projects.filter((x) => x.path !== path);
+      },
+      removed: (path) => {
+        w.forgotten.push(path);
+        w.onRemoved?.(path);
+      },
+      progress: (step) => {
+        w.steps.push(step);
+        if (!step) w.onDrained?.();
+      },
+      toast: (message, error) => toast(message, { kind: error ? "error" : "ok" }),
+    }),
   };
 }
 
@@ -162,8 +184,16 @@ const down = (n: number) => {
   for (let i = 0; i < n; i++) key("ArrowDown");
 };
 
-async function opened(w: World): Promise<Palette> {
+/** A palette wired to the queue the way app.ts does it. */
+function wired(w: World): Palette {
   const palette = new Palette(context(w));
+  w.onRemoved = (path) => palette.dropProject(path);
+  w.onDrained = () => void palette.reload();
+  return palette;
+}
+
+async function opened(w: World): Promise<Palette> {
+  const palette = wired(w);
   await palette.show();
   await settle();
   return palette;
@@ -339,6 +369,96 @@ describe("palette worktrees", () => {
     await settle();
     key("ArrowDown");
     expect(shown()[2]).toMatch(/^> /);
+  });
+
+  it("the palette keeps answering keys while worktrees are being removed", async () => {
+    const w = world();
+    choiceBox.mockResolvedValue("ok");
+    let finish!: () => void;
+    w.slow = new Promise<void>((r) => (finish = r)); // git is still deleting gigabytes
+    const palette = await opened(w);
+    down(2);
+    key("Backspace", true);
+    await settle();
+    expect(choiceBox).toHaveBeenCalledTimes(1);
+    expect(w.steps).toEqual([{ index: 1, total: 2, name: "m1" }]);
+    // The removal is not over, yet the arrows and Esc work.
+    key("ArrowDown");
+    expect(shown()[3]).toMatch(/^> other/);
+    key("Escape");
+    expect(palette.isOpen).toBe(false);
+    finish();
+    await settle();
+    expect(w.removed.map((r) => r[0])).toEqual([M1.path, M2.path]);
+  });
+
+  it("more worktrees can be queued while the first ones are removed", async () => {
+    const w = world();
+    choiceBox.mockResolvedValue("ok");
+    let finish!: () => void;
+    w.slow = new Promise<void>((r) => (finish = r));
+    await opened(w);
+    down(2);
+    key("Backspace", true); // the group: m1, m2
+    await settle();
+    key("ArrowUp"); // dirty
+    w.states[DIRTY.path] = st(DIRTY.path, { merged: false, ahead: 1 });
+    key("Backspace", true);
+    await settle();
+    expect(choiceBox).toHaveBeenCalledTimes(2);
+    expect(w.steps[w.steps.length - 1]).toEqual({ index: 1, total: 3, name: "m1" });
+    finish();
+    await settle();
+    expect(w.removed.map((r) => r[0])).toEqual([M1.path, M2.path, DIRTY.path]);
+    expect(toast).toHaveBeenCalledTimes(1);
+  });
+
+  it("a queued worktree is marked, is not asked about again and does not open", async () => {
+    const w = world();
+    w.states[DIRTY.path] = st(DIRTY.path, { merged: false, ahead: 1 });
+    choiceBox.mockResolvedValue("ok");
+    let finish!: () => void;
+    w.slow = new Promise<void>((r) => (finish = r));
+    const opens: string[] = [];
+    const palette = wired(w);
+    (palette as unknown as { ctx: PaletteContext }).ctx.open = (path) => void opens.push(path);
+    await palette.show();
+    await settle();
+    down(1);
+    key("Backspace", true);
+    await settle();
+    expect(shown()[1]).toContain(t("palette.tagRemoving"));
+    key("Backspace", true);
+    await settle();
+    expect(choiceBox).toHaveBeenCalledTimes(1);
+    key("Enter");
+    await settle();
+    expect(opens).toEqual([]);
+    expect(palette.isOpen).toBe(true);
+    expect(toast).toHaveBeenCalledWith(t("palette.wtBeingRemoved"), { kind: "warn" });
+    finish();
+    await settle();
+  });
+
+  it("a removed worktree leaves the list at once, before the others are done", async () => {
+    const w = world();
+    choiceBox.mockResolvedValue("ok");
+    let finish!: () => void;
+    w.gates[M2.path] = new Promise<void>((r) => (finish = r));
+    await opened(w);
+    down(2);
+    key("Enter"); // unfold the group: m1 and m2 are rows now
+    key("Backspace", true);
+    await settle();
+    // m1 is gone, m2 is still being deleted.
+    expect(w.steps[w.steps.length - 1]).toEqual({ index: 2, total: 2, name: "m2" });
+    expect(shown().some((r) => /\bm1\b/.test(r))).toBe(false);
+    expect(shown().find((r) => r.includes("m2"))).toContain(t("palette.tagRemoving"));
+    expect(toast).not.toHaveBeenCalled();
+    finish();
+    await settle();
+    expect(shown().some((r) => r.includes("m2"))).toBe(false);
+    expect(toast).toHaveBeenCalledTimes(1);
   });
 
   it("selection stays on the same project when states arrive", async () => {

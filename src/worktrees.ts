@@ -19,9 +19,34 @@ const PROTECTED = ["main", "master", "develop"];
 export interface WorktreeIo {
   states(paths: string[]): Promise<(WorktreeState | null)[]>;
   size(path: string): Promise<number | null>;
+  /** Each step of a refresh, `null` when it is over; only the newest refresh reports. */
+  progress?(step: CheckStep | null): void;
 }
 
 /** States and sizes of worktrees, kept between openings of the palette. */
+/** Where a check of the worktrees stands: their states come in one call, then the sizes one by one. */
+export interface CheckStep {
+  phase: "states" | "sizes";
+  done: number;
+  total: number;
+}
+
+/** The part of the check's bar the states take; the sizes take the rest. */
+const STATES_PART = 0.3;
+
+/** "Sprawdzam, które worktree są scalone: 8", then "Liczę rozmiar worktree: 3/8". */
+export function checkText(step: CheckStep): string {
+  return step.phase === "states" ? t("palette.wtChecking", { n: step.total }) : t("palette.wtSizing", { n: step.done, total: step.total });
+}
+
+/** The bar of a check, like removalProgress. */
+export function checkProgress(step: CheckStep): { done: number; upTo: number } {
+  if (step.phase === "states") return { done: 0, upTo: STATES_PART };
+  if (step.done >= step.total) return { done: 1, upTo: 1 };
+  const part = (1 - STATES_PART) / step.total;
+  return { done: STATES_PART + part * step.done, upTo: STATES_PART + part * (step.done + 1) };
+}
+
 export class WorktreeStore {
   private states = new Map<string, WorktreeState>();
   private sizes = new Map<string, { bytes: number; at: number }>();
@@ -52,10 +77,16 @@ export class WorktreeStore {
     for (const p of [...this.states.keys()]) if (!keep.has(p)) this.states.delete(p);
     for (const p of [...this.sizes.keys()]) if (!keep.has(p)) this.sizes.delete(p);
 
+    if (!paths.length) return;
+    const report = (step: CheckStep | null) => {
+      if (run === this.run) this.io.progress?.(step);
+    };
+    report({ phase: "states", done: 0, total: paths.length });
     let got: (WorktreeState | null)[];
     try {
       got = await this.io.states(paths);
     } catch {
+      report(null);
       return;
     }
     if (run !== this.run) return;
@@ -70,16 +101,21 @@ export class WorktreeStore {
       const known = this.sizes.get(p);
       return !known || this.now() - known.at >= SIZE_FRESH_MS;
     });
+    const total = todo.length;
+    let measured = 0;
+    if (total) report({ phase: "sizes", done: 0, total });
     const worker = async () => {
       for (let p = todo.shift(); p !== undefined; p = todo.shift()) {
         const bytes = await this.io.size(p).catch(() => null);
         if (run !== this.run) return;
+        report({ phase: "sizes", done: ++measured, total });
         if (bytes === null) continue;
         this.sizes.set(p, { bytes, at: this.now() });
         changed();
       }
     };
     await Promise.all(Array.from({ length: SIZE_WORKERS }, worker));
+    report(null);
   }
 
   forget(path: string): void {
@@ -150,30 +186,103 @@ export function removeQuestion(items: RemoveItem[], parentName: string, group = 
   };
 }
 
-export interface RemoveIo {
-  ask(question: RemoveQuestion): Promise<boolean>;
+/** Where a run of removals stands: the `index`-th of `total` is being removed. */
+export interface RemovalStep {
+  index: number;
+  total: number;
+  name: string;
+}
+
+export interface RemovalIo {
   remove(path: string, expectMerged: boolean): Promise<void>;
+  /** A worktree is gone; called before the next one starts. */
+  removed(path: string): void;
+  /** Before each removal, and when more join the run; `null` when nothing is left. */
+  progress(step: RemovalStep | null): void;
+  /** The result of the whole run, once. */
   toast(message: string, error: boolean): void;
 }
 
+/** "Usuwam worktree 3/15: fan-steps": the progress card's text. */
+export function removalText(step: RemovalStep): string {
+  return step.total > 1
+    ? t("palette.wtRemoving", { n: step.index, total: step.total, name: step.name })
+    : t("palette.wtRemovingOne", { name: step.name });
+}
+
+/** How far into the current worktree the bar may creep while git works on it. */
+const CREEP = 0.85;
+
 /**
- * Asks, removes one after another and shows one toast. A worktree shown as
- * merged is removed only if it still is. Returns the removed paths.
+ * The bar of a run, 0..1: `done` is what is removed for sure; while the
+ * current one is being deleted the bar creeps on to `upTo`, short of the
+ * next mark, so it moves without claiming more than is known.
  */
-export async function removeWorktrees(items: RemoveItem[], parentName: string, io: RemoveIo, group = items.length > 1): Promise<string[]> {
-  if (!items.length || !(await io.ask(removeQuestion(items, parentName, group)))) return [];
-  const removed: string[] = [];
-  const skipped: string[] = [];
-  for (const item of items) {
-    try {
-      await io.remove(item.path, item.state?.merged === true);
-      removed.push(item.path);
-    } catch (err) {
-      skipped.push(group ? `${item.name}: ${String(err)}` : String(err));
-    }
+export function removalProgress(step: RemovalStep): { done: number; upTo: number } {
+  const done = (step.index - 1) / step.total;
+  return { done, upTo: done + CREEP / step.total };
+}
+
+/**
+ * Worktrees waiting to be removed. Deleting one can take minutes (a build
+ * folder of many gigabytes), so `add` returns at once and the queue works in
+ * the background, one worktree at a time. A worktree shown as merged is
+ * removed only if it still is.
+ */
+export class RemovalQueue {
+  private waiting: RemoveItem[] = [];
+  private current: RemoveItem | null = null;
+  // Of the run going on: it ends when nothing waits, and the next starts from 1.
+  private total = 0;
+  private index = 0;
+  private removed: string[] = [];
+  private skipped: { name: string; reason: string }[] = [];
+
+  constructor(private io: RemovalIo) {}
+
+  /** Being removed, or waiting for it. */
+  has(path: string): boolean {
+    return this.current?.path === path || this.waiting.some((i) => i.path === path);
   }
-  if (!group) io.toast(skipped[0] ?? t("palette.wtRemoved", { name: items[0].name }), skipped.length > 0);
-  else if (skipped.length) io.toast(t("palette.wtRemovedSome", { n: removed.length, skipped: skipped.join("; ") }), true);
-  else io.toast(t("palette.wtRemovedMany", { n: removed.length }), false);
-  return removed;
+
+  get running(): boolean {
+    return this.current !== null;
+  }
+
+  /** Queues what is not queued yet; removing starts (or goes on) in the background. */
+  add(items: RemoveItem[]): void {
+    const fresh = items.filter((item, i) => !this.has(item.path) && items.findIndex((x) => x.path === item.path) === i);
+    if (!fresh.length) return;
+    this.waiting.push(...fresh);
+    this.total += fresh.length;
+    if (this.current) this.io.progress({ index: this.index, total: this.total, name: this.current.name });
+    else void this.run();
+  }
+
+  private async run(): Promise<void> {
+    for (let item = this.waiting.shift(); item; item = this.waiting.shift()) {
+      this.current = item;
+      this.index++;
+      this.io.progress({ index: this.index, total: this.total, name: item.name });
+      try {
+        await this.io.remove(item.path, item.state?.merged === true);
+        this.removed.push(item.name);
+        this.io.removed(item.path);
+      } catch (err) {
+        this.skipped.push({ name: item.name, reason: String(err) });
+      }
+    }
+    const { total, removed, skipped } = this;
+    this.current = null;
+    this.total = 0;
+    this.index = 0;
+    this.removed = [];
+    this.skipped = [];
+    this.io.progress(null);
+    if (total === 1) this.io.toast(skipped[0]?.reason ?? t("palette.wtRemoved", { name: removed[0] }), skipped.length > 0);
+    else if (skipped.length) {
+      const list = skipped.map((s) => `${s.name}: ${s.reason}`).join("; ");
+      this.io.toast(t("palette.wtRemovedSome", { n: removed.length, skipped: list }), true);
+    } else this.io.toast(t("palette.wtRemovedMany", { n: removed.length }), false);
+  }
 }

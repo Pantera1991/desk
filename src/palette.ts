@@ -8,7 +8,7 @@ import { ago, rows, shortPath, type Row } from "./projects";
 import { escapeHtml } from "./tile";
 import { choiceBox, toast } from "./ui";
 import { formatSize } from "./upload-view";
-import { removeWorktrees, worktreeLabel, worktreeMeta, type WorktreeStore } from "./worktrees";
+import { removeQuestion, worktreeLabel, worktreeMeta, type RemovalQueue, type WorktreeStore } from "./worktrees";
 import { keysIn } from "./keys";
 import { PLATFORM, shortcut } from "./platform";
 
@@ -37,10 +37,8 @@ export interface PaletteContext {
   worktrees: WorktreeStore;
   /** An open tile or a running session of any agent in this path. */
   isBusy: (path: string) => boolean;
-  /** `git worktree remove`, never forced; refuses when `expectMerged` no longer holds. */
-  removeWorktree: (path: string, expectMerged: boolean) => Promise<void>;
-  /** After a removal: drop the path from autostart and colours, save the layout. */
-  forgetProject: (path: string) => void;
+  /** Removes worktrees in the background, one after another (a removal can take minutes). */
+  removals: RemovalQueue;
 }
 
 const MAX_ROWS = 200;
@@ -70,8 +68,8 @@ export class Palette {
   private waitingGithub = false;
   /** Repos whose group of merged worktrees is expanded; until the palette closes. */
   private expanded = new Set<string>();
-  /** A removal is being confirmed or done: the palette's keys wait. */
-  private removing = false;
+  /** A removal is being confirmed: the palette's keys wait for the answer. */
+  private asking = false;
   private agent = "claude";
 
   constructor(private ctx: PaletteContext) {}
@@ -146,6 +144,21 @@ export class Palette {
     void this.ctx.worktrees.refresh(paths, () => this.refresh());
   }
 
+
+  /** A worktree was removed: its row goes at once, without looking for projects again. */
+  dropProject(path: string): void {
+    this.all = this.all.filter((p) => p.path !== path);
+    this.refresh();
+  }
+
+  /** The projects and worktree states anew (the removals are over). */
+  async reload(): Promise<void> {
+    if (!this.el) return;
+    this.all = await this.ctx.projects();
+    if (!this.el) return;
+    this.refresh();
+    this.loadWorktrees();
+  }
 
   /** Re-render after open/running/autostart state changed. */
   refresh(): void {
@@ -230,7 +243,7 @@ export class Palette {
       <span class="dot fold"></span>
       <span class="name"><span class="wt">${row.expanded ? "▾" : "▸"}</span> ${t("palette.wtFold", { n: row.fold!.length })}</span>
       <span class="path">${size}</span>
-      <span class="age">${ago(row.project.lastActiveMs)}</span></div>`;
+      ${row.fold!.some((p) => this.ctx.removals.has(p.path)) ? removing() : ""}<span class="age">${ago(row.project.lastActiveMs)}</span></div>`;
   }
 
   private rowHtml(row: Row, i: number): string {
@@ -242,6 +255,7 @@ export class Palette {
       !open && this.ctx.isRunning(p.path, this.agent) ? `<span class="tag run">${t("palette.tagRunning")}</span>` : "",
       this.ctx.isAutostart(p.path, this.agent) ? `<span class="tag auto">${t("palette.tagAutostart")}</span>` : "",
       row.parent && row.state?.merged && row.state.dirty === 0 ? `<span class="tag merged">${t("palette.tagMerged")}</span>` : "",
+      this.ctx.removals.has(p.path) ? removing() : "",
     ].join("");
     // Under its repo a worktree says what it holds; in search results, whose it is.
     const listed = row.parent && !this.input.value.trim();
@@ -268,45 +282,33 @@ export class Palette {
   /** ⌘⌫: kill the session; without one, remove the worktree (or a repo's merged ones). */
   private removeKey(row: Row): void {
     const p = row.project;
-    if (row.fold) void this.removeWorktrees(row.fold, row.parent?.name ?? "", true);
+    const queued = (x: Project) => this.ctx.removals.has(x.path);
+    if (row.fold) void this.askToRemove(row.fold.filter((x) => !queued(x)), row.parent?.name ?? "", true);
     else if (this.ctx.isRunning(p.path, this.agent)) this.ctx.kill(p.path, this.agent);
-    else if (!p.worktreeOf) return;
+    else if (!p.worktreeOf || queued(p)) return;
     else if (this.ctx.isBusy(p.path)) toast(t("palette.wtBusy"), { kind: "warn" });
-    else void this.removeWorktrees([p], row.parent?.name ?? "", false);
+    else void this.askToRemove([p], row.parent?.name ?? "", false);
   }
 
-  private async removeWorktrees(list: Project[], parentName: string, group: boolean): Promise<void> {
+  /**
+   * Asks, then hands the worktrees to the queue and returns: deleting can
+   * take minutes, and the palette stays usable (more can be queued) meanwhile.
+   */
+  private async askToRemove(list: Project[], parentName: string, group: boolean): Promise<void> {
+    if (!list.length) return;
     const store = this.ctx.worktrees;
     const items = list.map((p) => ({ path: p.path, name: p.name, state: store.state(p.path), sizeBytes: store.size(p.path) }));
-    this.removing = true;
-    try {
-      const removed = await removeWorktrees(
-        items,
-        parentName,
-        {
-          ask: (q) => choiceBox(q.message, t("palette.wtRemoveOk"), { details: q.details, warning: q.warning }).then((v) => v === "ok"),
-          remove: (path, expectMerged) => this.ctx.removeWorktree(path, expectMerged),
-          toast: (message, error) => toast(message, { kind: error ? "error" : "info" }),
-        },
-        group,
-      );
-      for (const path of removed) {
-        this.ctx.forgetProject(path);
-        store.forget(path);
-      }
-      if (removed.length) this.all = await this.ctx.projects();
-    } finally {
-      this.removing = false;
-    }
+    const q = removeQuestion(items, parentName, group);
+    this.asking = true;
+    const answer = await choiceBox(q.message, t("palette.wtRemoveOk"), { details: q.details, warning: q.warning }).finally(() => (this.asking = false));
+    if (answer === "ok") this.ctx.removals.add(items);
     if (!this.el) return;
     this.input.focus();
     this.refresh();
-    // A refused removal means the state desk showed was stale.
-    this.loadWorktrees();
   }
 
   private onKey(e: KeyboardEvent): void {
-    if (this.removing) return;
+    if (this.asking) return;
     const count = this.shown.length + this.remote.length + 3;
     if (e.key === "Tab") {
       const ids = this.ctx.agents().filter(usable).map((a) => a.id);
@@ -368,6 +370,11 @@ export class Palette {
       this.refresh(); // a repo of that name is now the picked row
     }
     const row = this.shown[this.selected];
+    if (row && this.ctx.removals.has(row.project.path)) {
+      // No tile in a folder that is on its way out.
+      toast(t("palette.wtBeingRemoved"), { kind: "warn" });
+      return;
+    }
     const repo = this.remote[this.selected - this.shown.length];
     const action = this.selected - this.shown.length - this.remote.length; // 0 new project, 1 add folder, 2 loose question
     const query = this.input.value.trim();
@@ -378,6 +385,10 @@ export class Palette {
     else if (action === 1) this.ctx.addFolder();
     else this.ctx.chat(this.agent);
   }
+}
+
+function removing(): string {
+  return `<span class="tag removing">${t("palette.tagRemoving")}</span>`;
 }
 
 /** Installed, or a built-in desk installs on first use. */

@@ -246,6 +246,72 @@ export function toast(message: string, opts?: number | NoticeOptions): void {
   for (const old of [...stack.children].slice(CARDS)) old.remove();
 }
 
+/** Where a progress bar stands (0..1) and how far it may creep while the step lasts. */
+export interface ProgressAt {
+  done: number;
+  upTo: number;
+}
+
+export interface ProgressCard {
+  update(message: string, at: ProgressAt): void;
+  done(): void;
+}
+
+/** How long the bar takes to creep to `upTo`: a step rarely lasts longer, and then it waits there. */
+const CREEP_MS = 40_000;
+/** The bar's move to a mark that was reached. */
+const QUICK_MS = 350;
+/** The full bar stays this long before the card goes. */
+const FULL_MS = 450;
+
+/**
+ * A card that stays in the corner while work goes on in the background;
+ * `update` rewrites its text, `done` takes it away. It is not kept in the
+ * history: the result comes as an ordinary toast.
+ */
+export function progressToast(message: string, at: ProgressAt): ProgressCard {
+  const card = document.createElement("div");
+  card.className = "notice info progress";
+  card.setAttribute("role", "status");
+  card.innerHTML =
+    `<span class="notice-spin"></span><div class="notice-body"><div class="notice-text"></div>` +
+    `<div class="notice-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span class="notice-bar-fill"></span></div></div>`;
+  const text = card.querySelector<HTMLElement>(".notice-text")!;
+  const bar = card.querySelector<HTMLElement>(".notice-bar")!;
+  const fill = card.querySelector<HTMLElement>(".notice-bar-fill")!;
+  const percent = (x: number) => `${Math.round(Math.min(1, Math.max(0, x)) * 1000) / 10}%`;
+  let creep: ReturnType<typeof setTimeout> | undefined;
+  // Quickly to what is done, then slowly on while the step lasts.
+  const show = (next: ProgressAt) => {
+    clearTimeout(creep);
+    bar.setAttribute("aria-valuenow", String(Math.round(next.done * 100)));
+    fill.style.transition = `width ${QUICK_MS}ms ease-out`;
+    fill.style.width = percent(next.done);
+    creep = setTimeout(() => {
+      fill.style.transition = `width ${CREEP_MS}ms cubic-bezier(0.1, 0.6, 0.2, 1)`;
+      fill.style.width = percent(next.upTo);
+    }, QUICK_MS);
+  };
+  text.textContent = message;
+  noticeStack().prepend(card);
+  show(at);
+  return {
+    update(next, where) {
+      text.textContent = next;
+      // Newer toasts may have pushed it out of the stack: the work still goes on.
+      if (!card.isConnected) noticeStack().prepend(card);
+      show(where);
+    },
+    done() {
+      clearTimeout(creep);
+      fill.style.transition = `width ${QUICK_MS}ms ease-out`;
+      fill.style.width = "100%";
+      card.classList.add("full");
+      setTimeout(() => card.remove(), FULL_MS);
+    },
+  };
+}
+
 function noticeStack(): HTMLElement {
   const found = document.querySelector<HTMLElement>(".notices");
   if (found) return found;
