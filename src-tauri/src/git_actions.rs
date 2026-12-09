@@ -269,13 +269,17 @@ pub struct PushTarget {
 }
 
 /// Arguments of `git push` to `t`, always explicit:
-/// `push [-u] <remote> <branch> [--tags|--follow-tags]`, `-u` only without an upstream.
+/// `push [-u] <remote> refs/heads/<b>:refs/heads/<b> [--tags|--follow-tags]`,
+/// `-u` only without an upstream. A full refspec with both sides: a bare
+/// `<b>` would follow `push.default=upstream` or `remote.<r>.push` to
+/// another branch, and could match a tag of the same name.
 pub fn push_args(t: &PushTarget, tags: PushTags) -> Vec<String> {
     let mut args = vec!["push".to_string()];
     if !t.has_upstream {
         args.push("-u".to_string());
     }
-    args.extend([t.remote.clone(), t.branch.clone()]);
+    let r = format!("refs/heads/{}", t.branch);
+    args.extend([t.remote.clone(), format!("{r}:{r}")]);
     match tags {
         PushTags::None => {}
         PushTags::All => args.push("--tags".to_string()),
@@ -326,7 +330,7 @@ fn push_args_for(work_tree: &Path, tags: PushTags) -> Result<Vec<String>, String
 /// The push as one line for a terminal; Err when a name would need quoting.
 pub fn push_command(work_tree: &Path, tags: PushTags) -> Result<String, String> {
     let args = push_args_for(work_tree, tags)?;
-    let safe = |s: &String| s.chars().all(|c| c.is_ascii_alphanumeric() || "._/-".contains(c));
+    let safe = |s: &String| s.chars().all(|c| c.is_ascii_alphanumeric() || "._/-:".contains(c));
     if !args.iter().all(safe) {
         return Err(tr!("nazwa wymaga cudzysłowu".to_string(), "a name needs quoting".to_string()));
     }
@@ -842,11 +846,12 @@ mod tests {
             new_branch: false,
             has_upstream,
         };
-        assert_eq!(push_args(&t(true), PushTags::None), s(&["push", "origin", "dev"]));
-        assert_eq!(push_args(&t(true), PushTags::All), s(&["push", "origin", "dev", "--tags"]));
-        assert_eq!(push_args(&t(true), PushTags::Follow), s(&["push", "origin", "dev", "--follow-tags"]));
-        assert_eq!(push_args(&t(false), PushTags::None), s(&["push", "-u", "origin", "dev"]));
-        assert_eq!(push_args(&t(false), PushTags::Follow), s(&["push", "-u", "origin", "dev", "--follow-tags"]));
+        let r = "refs/heads/dev:refs/heads/dev";
+        assert_eq!(push_args(&t(true), PushTags::None), s(&["push", "origin", r]));
+        assert_eq!(push_args(&t(true), PushTags::All), s(&["push", "origin", r, "--tags"]));
+        assert_eq!(push_args(&t(true), PushTags::Follow), s(&["push", "origin", r, "--follow-tags"]));
+        assert_eq!(push_args(&t(false), PushTags::None), s(&["push", "-u", "origin", r]));
+        assert_eq!(push_args(&t(false), PushTags::Follow), s(&["push", "-u", "origin", r, "--follow-tags"]));
     }
 
     #[test]
@@ -878,13 +883,13 @@ mod tests {
         let (_b, work) = with_bare_origin();
         let d = work.path();
         run(d, &["switch", "-q", "-c", "feat/a"]).unwrap();
-        assert_eq!(push_command(d, PushTags::All).unwrap(), "git push -u origin feat/a --tags");
+        assert_eq!(push_command(d, PushTags::All).unwrap(), "git push -u origin refs/heads/feat/a:refs/heads/feat/a --tags");
     }
 
     #[test]
     fn push_command_with_upstream_and_tags_names_remote_and_branch() {
         let (_b, work) = with_bare_origin();
-        assert_eq!(push_command(work.path(), PushTags::All).unwrap(), "git push origin main --tags");
+        assert_eq!(push_command(work.path(), PushTags::All).unwrap(), "git push origin refs/heads/main:refs/heads/main --tags");
     }
 
     #[test]
@@ -959,6 +964,27 @@ mod tests {
         push(work.path(), PushTags::None).unwrap();
         assert_eq!(rev(bare.path(), "main"), main_before);
         assert_eq!(rev(bare.path(), "refs/heads/feat"), rev(work.path(), "feat"));
+    }
+
+    #[test]
+    fn push_ignores_push_default_upstream() {
+        let (bare, work) = feat_tracking_origin_main();
+        let d = work.path();
+        run(d, &["config", "push.default", "upstream"]).unwrap();
+        let main_before = rev(bare.path(), "main");
+        push(d, PushTags::None).unwrap();
+        assert_eq!(rev(bare.path(), "main"), main_before);
+        assert_eq!(rev(bare.path(), "refs/heads/feat"), rev(d, "feat"));
+    }
+
+    #[test]
+    fn push_ignores_a_remote_push_refspec() {
+        let (bare, work) = feat_tracking_origin_main();
+        let d = work.path();
+        run(d, &["config", "remote.origin.push", "refs/heads/feat:refs/heads/other"]).unwrap();
+        push(d, PushTags::None).unwrap();
+        assert_eq!(rev(bare.path(), "refs/heads/feat"), rev(d, "feat"));
+        assert!(run(bare.path(), &["rev-parse", "-q", "--verify", "refs/heads/other"]).is_err());
     }
 
     #[test]
@@ -1074,7 +1100,7 @@ mod tests {
         run(d, &["switch", "-q", "-c", "a$b"]).unwrap();
         assert!(push_command(d, PushTags::None).is_err());
         run(d, &["switch", "-q", "-c", "feat/a"]).unwrap();
-        assert_eq!(push_command(d, PushTags::None).unwrap(), "git push -u origin feat/a");
+        assert_eq!(push_command(d, PushTags::None).unwrap(), "git push -u origin refs/heads/feat/a:refs/heads/feat/a");
     }
 
     #[test]

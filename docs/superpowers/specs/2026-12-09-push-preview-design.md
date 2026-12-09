@@ -83,7 +83,9 @@ Nazwy komend i typów, dokładny wygląd dialogu w granicach zrzutu z PhpStorma,
 
 ## Decyzje po przeglądzie (decyzje: Claude)
 
-- Push zawsze jawnie: `git push [-u] <remote> <branch>`. Remote z `pushRemote` /
+- Push zawsze jawnie: `git push [-u] <remote> refs/heads/<branch>:refs/heads/<branch>` (pełny
+  refspec z obiema stronami, więc ustawienia `push.default` / `remote.<r>.push` nie przekierują
+  go na inny branch). Remote z `pushRemote` /
   `remote.pushDefault` / upstreamu (albo reguła origin), branch docelowy zawsze o tej samej
   nazwie co lokalny; `-u` tylko bez upstreamu. Podgląd pokazuje dokładnie to, co pójdzie.
   Zmienia zasadę ze specu okna gita (z upstreamem samo `git push`), bo przy upstreamie o innej
