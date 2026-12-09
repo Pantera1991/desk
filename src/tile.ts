@@ -75,6 +75,11 @@ function stateLabel(state: TileState): string {
   return t(`state.${state}`);
 }
 
+/** The mark of a session whose last turn left something running in the background. */
+export function runningMark(running: string | null): string {
+  return running === null ? "" : `<span class="st-bg">◐</span>`;
+}
+
 /** The state in the header's chip: one word, the time next to it. */
 function chipLabel(state: TileState): string {
   return state === "waiting" ? t("state.waitingShort") : stateLabel(state);
@@ -109,6 +114,8 @@ export class Tile {
   /** Unix seconds the state began (0: not known) and what it is about (tile-state.ts). */
   since = 0;
   about: string | null = null;
+  /** What the last turn left running in the background, named ("": unnamed); null: nothing. */
+  running: string | null = null;
   index = 0;
   /** Shown inside a project card with other sessions: the card names the project. */
   grouped = false;
@@ -136,6 +143,8 @@ export class Tile {
   private title: HTMLElement;
   private badge: HTMLElement;
   private chip: HTMLElement;
+  /** Beside the chip: the last turn left something running in the background. */
+  private bg: HTMLElement;
   private why: HTMLElement;
   private resizeObs: ResizeObserver;
   private fitQueued = false;
@@ -176,6 +185,7 @@ export class Tile {
     this.el.innerHTML = `
       <header>
         <span class="chip" hidden></span>
+        <span class="st-bg" hidden>◐</span>
         <span class="dot" data-a="color"></span>
         <span class="badge"></span>
         <span class="title"></span>
@@ -195,6 +205,7 @@ export class Tile {
       <div class="term"></div>`;
     this.badge = this.el.querySelector(".badge")!;
     this.chip = this.el.querySelector(".chip")!;
+    this.bg = this.el.querySelector("header .st-bg")!;
     this.why = this.el.querySelector(".why")!;
     this.title = this.el.querySelector(".title")!;
     this.body = this.el.querySelector(".term")!;
@@ -652,6 +663,7 @@ export class Tile {
     state?: TileState;
     since?: number;
     about?: string | null;
+    running?: string | null;
     index?: number;
     grouped?: boolean;
   }): void {
@@ -660,6 +672,7 @@ export class Tile {
       state: patch.state ?? this.state,
       since: patch.since ?? this.since,
       about: patch.about === undefined ? this.about : patch.about,
+      running: patch.running === undefined ? this.running : patch.running,
       index: patch.index ?? this.index,
       grouped: patch.grouped ?? this.grouped,
     };
@@ -668,6 +681,7 @@ export class Tile {
       next.state === this.state &&
       next.since === this.since &&
       next.about === this.about &&
+      next.running === this.running &&
       next.index === this.index &&
       next.grouped === this.grouped
     )
@@ -699,11 +713,17 @@ export class Tile {
 
   /** Hovering the title: agent and folder, and the last line of a folded tile
    *  (a lane folded to a strip has no room to show it). */
+  /** "in background: shell · gh run watch", when the last turn left something running. */
+  private runningTip(): string {
+    if (this.running === null) return "";
+    return [t("state.background"), this.running].filter(Boolean).join(": ");
+  }
+
   private setTip(): void {
     const last = this.minimized ? (this.peek.textContent ?? "") : "";
     // A folded tile has no room for what its state is about either.
     const state = this.agent === "claude" ? [stateLabel(this.state), this.about].filter(Boolean).join(": ") : "";
-    this.title.title = [`${this.agent} · ${this.path}`, state, last].filter(Boolean).join("\n");
+    this.title.title = [`${this.agent} · ${this.path}`, state, this.agent === "claude" ? this.runningTip() : "", last].filter(Boolean).join("\n");
   }
 
   private queuePeek(): void {
@@ -776,6 +796,8 @@ export class Tile {
       ? `<span class="st"></span><span class="chip-label">${escapeHtml(chipLabel(this.state))}</span>${timeHtml(this.state, this.since, Date.now() / 1000)}`
       : "";
     this.chip.title = stateLabel(this.state);
+    this.bg.hidden = !claude || this.running === null;
+    this.bg.title = this.runningTip();
     const about = claude ? (this.about ?? "") : "";
     this.why.textContent = about;
     this.why.title = about;

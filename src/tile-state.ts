@@ -2,12 +2,12 @@
 // about. The hooks only tell the last event (hooks.rs), so what must outlive an
 // event is kept here: when the state began, and that a session finished while
 // nobody was looking ("done" until its tile is looked at). A turn that ends
-// with something Claude started still running (a shell, an agent) is not
-// finished: "background" until a turn ends with nothing left.
+// is the user's to answer whatever Claude left running (a shell, an agent):
+// that is a mark beside the state, not a state.
 
 import type { HookState, SessionState } from "./api";
 
-export type TileState = Exclude<HookState, "exited"> | "background" | "done" | "shell" | "starting";
+export type TileState = Exclude<HookState, "exited"> | "done" | "shell" | "starting";
 
 export interface Shown {
   state: TileState;
@@ -17,6 +17,9 @@ export interface Shown {
   since: number;
   /** One line: the tool at work, what is asked, what Claude said last. */
   detail: string | null;
+  /** How much the last turn left running in the background, and the first of it named. */
+  background: number;
+  running: string | null;
 }
 
 /** What the tile shows after hook event `s`. `seen`: the user is looking at
@@ -27,24 +30,29 @@ export function advance(prev: Shown | undefined, s: SessionState, seen: boolean)
   const detail = s.detail ?? null;
   switch (s.state) {
     case "exited":
-      return { state: "shell", hook: s.state, since, detail: null };
+      return { state: "shell", hook: s.state, since, detail: null, background: 0, running: null };
     case "working":
       // A prompt typed while working says nothing about the tool at work.
-      return { state: "working", hook: s.state, since, detail: detail ?? (changed ? null : (prev?.detail ?? null)) };
+      // What was left running is not told again until the turn ends.
+      return { state: "working", hook: s.state, since, detail: detail ?? (changed ? null : (prev?.detail ?? null)), background: 0, running: null };
     case "waiting":
-      return { state: "waiting", hook: s.state, since, detail: detail ?? s.message ?? (changed ? null : (prev?.detail ?? null)) };
+      return { state: "waiting", hook: s.state, since, detail: detail ?? s.message ?? (changed ? null : (prev?.detail ?? null)), background: 0, running: null };
     case "idle": {
       const stop = s.event === "Stop";
-      if (stop && s.background > 0) {
-        return { state: "background", hook: s.state, since: prev?.state === "background" ? prev.since : s.ts, detail };
-      }
       // Woken by what ran in the background, Claude may answer without a tool:
-      // then only this Stop tells that the turn, and the work, is over.
-      const woken = stop && prev?.state === "background";
+      // then only this Stop tells of the turn, and of what still runs after it.
+      const woken = stop && !!prev && prev.background > 0;
       // Claude Code's "still idle" a minute later changes nothing.
       if (prev && !changed && !woken) return prev;
       const finished = stop && (woken || prev?.hook === "working" || prev?.hook === "waiting");
-      return { state: finished && !seen ? "done" : "idle", hook: s.state, since: woken ? s.ts : since, detail: stop ? detail : null };
+      return {
+        state: finished && !seen ? "done" : "idle",
+        hook: s.state,
+        since: woken ? s.ts : since,
+        detail: stop ? detail : null,
+        background: stop ? s.background : 0,
+        running: stop && s.background > 0 ? (s.running ?? null) : null,
+      };
     }
   }
 }
@@ -56,7 +64,7 @@ export function see(shown: Shown): Shown {
 
 /** The most pressing state of several sessions: one tab for a whole project. */
 export function pressing<T extends { state: TileState }>(tiles: T[]): T | undefined {
-  const order: TileState[] = ["waiting", "done", "working", "background"];
+  const order: TileState[] = ["waiting", "done", "working"];
   for (const state of order) {
     const found = tiles.find((t) => t.state === state);
     if (found) return found;
@@ -71,7 +79,7 @@ export function elapsed(state: TileState, since: number, now: number): string {
   const s = Math.max(0, Math.floor(now - since));
   const m = Math.floor(s / 60);
   const h = Math.floor(m / 60);
-  if (state === "working" || state === "waiting" || state === "background") {
+  if (state === "working" || state === "waiting") {
     if (h < 1) return `${m}:${String(s % 60).padStart(2, "0")}`;
     return `${h}h ${String(m % 60).padStart(2, "0")}`;
   }
