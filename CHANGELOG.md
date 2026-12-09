@@ -1,7 +1,13 @@
 # Zmiany
 
-## 0.3.1 (2026-12-09)
+## 0.3.2 (2026-12-09)
 
+Wydanie 0.3.1 nie zostało opublikowane (budowanie przerwano), więc jego zmiany wychodzą tutaj.
+
+- **Karta z kartami zwija się w całości.** W karcie pokazującej sesje jako karty „–” i `⌘J`
+  nic nie robiły, bo taka karta zawsze trzyma jedną sesję rozwiniętą. Teraz zwijają całą kartę:
+  zostają nagłówki sesji, a gdy to jedyna karta w kolumnie, kolumna staje się wąskim paskiem
+  z pionowymi etykietami. Kliknięcie nagłówka rozwija kartę z powrotem i pokazuje tę sesję.
 - **Zakładka „Wersja” w Opcjach.** Ostatnia zakładka Opcji mówi, który desk masz i czy jest
   nowszy (sekcja „Aktualizacje” przeszła tu z „Ogólne”), a pod spodem pokazuje 10 ostatnich
   zmian: pięć w całości, pięć zwiniętych do tytułu. Kliknięcie rozwija wpis, „Pokaż wszystko”
