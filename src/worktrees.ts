@@ -144,6 +144,8 @@ export interface RemoveItem {
   name: string;
   state?: WorktreeState;
   sizeBytes?: number;
+  /** Its repo's name, when worktrees of several repos are asked about at once. */
+  of?: string;
 }
 
 export interface RemoveQuestion {
@@ -170,7 +172,10 @@ function singleMessage(item: RemoveItem): string {
   return t(s.detached ? "palette.wtRemoveDetached" : "palette.wtRemoveUnmerged", { ...vars, branch, base: s.base, n: s.ahead });
 }
 
-/** What the confirmation says. `group`: asked from the row of merged worktrees, even for one. */
+/**
+ * What the confirmation says. `group`: asked from the row of merged worktrees, even for one.
+ * Without `parentName`: the merged worktrees of a whole list, each named with its repo.
+ */
 export function removeQuestion(items: RemoveItem[], parentName: string, group = items.length > 1): RemoveQuestion {
   const ignored = [...new Set(items.flatMap((i) => i.state?.ignored ?? []))];
   const rest = ignored.length - IGNORED_SHOWN;
@@ -180,8 +185,10 @@ export function removeQuestion(items: RemoveItem[], parentName: string, group = 
   const sizes = items.map((i) => i.sizeBytes).filter((b) => b !== undefined);
   const total = sizes.length ? sizes.reduce((a, b) => a + b, 0) : undefined;
   return {
-    message: t("palette.wtRemoveGroup", { parent: parentName, n: items.length, size: sizeText(total) }),
-    details: items.map((i) => i.name),
+    message: parentName
+      ? t("palette.wtRemoveGroup", { parent: parentName, n: items.length, size: sizeText(total) })
+      : t("palette.wtRemoveListed", { n: items.length, size: sizeText(total) }),
+    details: items.map((i) => (i.of ? `${i.of}: ${i.name}` : i.name)),
     warning,
   };
 }

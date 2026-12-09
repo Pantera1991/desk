@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { WorktreeState } from "./api";
-import { setLanguage } from "./i18n";
+import { setLanguage, t } from "./i18n";
 import { formatSize } from "./upload-view";
 import { checkProgress, checkText, removalProgress, removalText, RemovalQueue, removeQuestion, SIZE_FRESH_MS, WorktreeStore, worktreeLabel, worktreeMeta, type CheckStep, type RemovalStep, type RemoveItem } from "./worktrees";
 
@@ -96,6 +96,16 @@ describe("worktrees", () => {
     expect(q.message).toContain("upstream/main");
     expect(q.message).toContain("też zostanie usunięta");
     expect(q.details).toBeUndefined();
+  });
+
+  it("question for the merged worktrees of a whole list names each one's repo", () => {
+    const items = [
+      { ...item("a", st(), 1024), of: "desk" },
+      { ...item("b", st(), 1024), of: "shop" },
+    ];
+    const q = removeQuestion(items, "", true);
+    expect(q.message).toBe(t("palette.wtRemoveListed", { n: 2, size: ` (${formatSize(2048)})` }));
+    expect(q.details).toEqual(["desk: a", "shop: b"]);
   });
 
   it("question for a merged detached worktree does not promise a branch removal", () => {
