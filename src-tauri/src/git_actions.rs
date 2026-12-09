@@ -367,6 +367,173 @@ pub fn fetch(work_tree: &Path) -> Outcome {
     network(work_tree, &args, tr!("Pobrano".to_string(), "Fetched".to_string()))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FileStatus {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+}
+
+/// A file a commit or a push changes; for a rename `path` is the new path.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedFile {
+    pub path: String,
+    pub status: FileStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutCommit {
+    pub hash: String,
+    pub subject: String,
+    pub author: String,
+    pub time: i64,
+    pub files: Vec<ChangedFile>,
+}
+
+/// What a push would send: the outgoing commits (newest first, at most
+/// `PREVIEW_COMMITS` of `total`) and the files the push changes as a whole.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PushPreview {
+    pub branch: String,
+    pub remote: String,
+    pub remote_branch: String,
+    pub new_branch: bool,
+    pub commits: Vec<OutCommit>,
+    pub total: usize,
+    pub files: Vec<ChangedFile>,
+}
+
+pub const PREVIEW_COMMITS: usize = 500;
+
+fn file_status(letter: &str) -> FileStatus {
+    match letter {
+        "A" => FileStatus::Added,
+        "D" => FileStatus::Deleted,
+        l if l.starts_with('R') => FileStatus::Renamed,
+        _ => FileStatus::Modified,
+    }
+}
+
+/// Parses the NUL-separated tokens of `--name-status -z`: a status, then one
+/// path, or two (old, new) for a rename or copy.
+fn parse_name_status<'a>(tokens: impl Iterator<Item = &'a str>) -> Vec<ChangedFile> {
+    let mut tokens = tokens.filter(|t| !t.is_empty());
+    let mut files = Vec::new();
+    while let Some(status) = tokens.next() {
+        let two = status.starts_with('R') || status.starts_with('C');
+        if two {
+            tokens.next();
+        }
+        let Some(path) = tokens.next() else { break };
+        files.push(ChangedFile { path: path.to_string(), status: file_status(status) });
+    }
+    files
+}
+
+/// Parses `git log -z --name-status --format=%x1e%H%x1f%an%x1f%at%x1f%s`.
+fn parse_out_commits(out: &str) -> Vec<OutCommit> {
+    out.split('\x1e')
+        .filter(|c| !c.is_empty())
+        .filter_map(|chunk| {
+            let (head, rest) = chunk.split_once('\0').unwrap_or((chunk, ""));
+            let mut f = head.splitn(4, '\x1f');
+            let hash = f.next()?.to_string();
+            let author = f.next()?.to_string();
+            let time = f.next()?.parse().ok()?;
+            let subject = f.next()?.to_string();
+            let files = parse_name_status(rest.trim_start_matches('\n').split('\0'));
+            Some(OutCommit { hash, subject, author, time, files })
+        })
+        .collect()
+}
+
+fn name_status(work_tree: &Path, range: &[&str]) -> Result<Vec<ChangedFile>, String> {
+    let mut args = vec!["diff", "--name-status", "-z", "-M", "--no-ext-diff"];
+    args.extend(range);
+    Ok(parse_name_status(run(work_tree, &args)?.split('\0')))
+}
+
+/// Every file of HEAD as added, for a push that sends the whole history.
+fn all_files_added(work_tree: &Path) -> Result<Vec<ChangedFile>, String> {
+    let out = run(work_tree, &["ls-tree", "-r", "--name-only", "-z", "HEAD"])?;
+    Ok(out
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(|p| ChangedFile { path: p.to_string(), status: FileStatus::Added })
+        .collect())
+}
+
+/// What a push of the current branch would send. Read-only.
+pub fn push_preview(work_tree: &Path) -> Result<PushPreview, String> {
+    let (branch, remote, remote_branch, new_branch) = push_target(work_tree)?;
+    let tracking = format!("refs/remotes/{remote}/{remote_branch}");
+    let has_tracking = !new_branch && run(work_tree, &["rev-parse", "-q", "--verify", &tracking]).is_ok();
+    let range: Vec<String> = if has_tracking {
+        vec![format!("{tracking}..HEAD")]
+    } else {
+        vec!["HEAD".to_string(), "--not".to_string(), format!("--remotes={remote}")]
+    };
+    let range: Vec<&str> = range.iter().map(String::as_str).collect();
+
+    let cap = format!("-n{PREVIEW_COMMITS}");
+    let mut log = vec![
+        "log",
+        "--no-show-signature",
+        "--encoding=UTF-8",
+        "-z",
+        "--name-status",
+        "--diff-merges=dense-combined",
+        "-M",
+        &cap,
+        "--format=%x1e%H%x1f%an%x1f%at%x1f%s",
+    ];
+    log.extend(&range);
+    let commits = parse_out_commits(&run(work_tree, &log)?);
+
+    let mut count = vec!["rev-list", "--count"];
+    count.extend(&range);
+    let total = run(work_tree, &count)?.trim().parse().map_err(|_| tr!("nie udało się policzyć commitów".to_string(), "could not count the commits".to_string()))?;
+
+    let files = if total == 0 {
+        Vec::new()
+    } else if has_tracking {
+        name_status(work_tree, &[&format!("{tracking}...HEAD")])?
+    } else {
+        let mut boundary = vec!["rev-list", "--boundary"];
+        boundary.extend(&range);
+        let out = run(work_tree, &boundary)?;
+        let bases: Vec<&str> = out.lines().filter_map(|l| l.strip_prefix('-')).collect();
+        match bases.as_slice() {
+            [] => all_files_added(work_tree)?,
+            [one] => name_status(work_tree, &[one, "HEAD"])?,
+            many => union_from(work_tree, many)?,
+        }
+    };
+    Ok(PushPreview { branch, remote, remote_branch, new_branch, commits, total, files })
+}
+
+/// The files of a push that builds on several commits the remote has: each
+/// one's diff to HEAD, newest base first; a path keeps the first status seen.
+fn union_from(work_tree: &Path, bases: &[&str]) -> Result<Vec<ChangedFile>, String> {
+    let mut order = vec!["rev-list", "--no-walk=sorted"];
+    order.extend(bases);
+    let sorted = run(work_tree, &order)?;
+    let mut files: Vec<ChangedFile> = Vec::new();
+    for base in sorted.lines() {
+        for f in name_status(work_tree, &[base, "HEAD"])? {
+            if !files.iter().any(|x| x.path == f.path) {
+                files.push(f);
+            }
+        }
+    }
+    Ok(files)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -815,5 +982,175 @@ mod tests {
             assert!(create_branch(d, bad).is_err(), "{bad:?}");
             assert_eq!(refs(d).unwrap().head.as_deref(), Some("main"));
         }
+    }
+
+    fn sorted(files: &[ChangedFile]) -> Vec<(String, FileStatus)> {
+        let mut v: Vec<_> = files.iter().map(|f| (f.path.clone(), f.status)).collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
+    }
+
+    fn entry(path: &str, status: FileStatus) -> (String, FileStatus) {
+        (path.to_string(), status)
+    }
+
+    #[test]
+    fn preview_lists_outgoing_commits_and_files() {
+        let (_b, work) = with_bare_origin();
+        let d = work.path();
+        std::fs::create_dir(d.join("x")).unwrap();
+        commit(d, "x/a.txt", "1", "first");
+        std::fs::write(d.join("b.txt"), "b").unwrap();
+        commit(d, "x/a.txt", "2", "second");
+        let p = push_preview(d).unwrap();
+        assert_eq!((p.branch.as_str(), p.remote.as_str(), p.remote_branch.as_str()), ("main", "origin", "main"));
+        assert!(!p.new_branch);
+        assert_eq!(p.total, 2);
+        assert_eq!(p.commits.len(), 2);
+        assert_eq!(p.commits[0].subject, "second");
+        assert_eq!(p.commits[0].hash, rev(d, "HEAD"));
+        assert_eq!(p.commits[0].author, "t");
+        assert_eq!(p.commits[1].subject, "first");
+        assert_eq!(sorted(&p.commits[0].files), vec![entry("b.txt", FileStatus::Added), entry("x/a.txt", FileStatus::Modified)]);
+        assert_eq!(sorted(&p.files), vec![entry("b.txt", FileStatus::Added), entry("x/a.txt", FileStatus::Added)]);
+    }
+
+    #[test]
+    fn preview_of_a_new_branch() {
+        let (_b, work) = with_bare_origin();
+        let d = work.path();
+        create_branch(d, "feat/a").unwrap();
+        commit(d, "f.txt", "f", "feat");
+        let p = push_preview(d).unwrap();
+        assert!(p.new_branch);
+        assert_eq!(p.remote_branch, "feat/a");
+        assert_eq!(p.commits.len(), 1);
+        assert_eq!(sorted(&p.files), vec![entry("f.txt", FileStatus::Added)]);
+    }
+
+    #[test]
+    fn preview_skips_files_merged_from_the_remote() {
+        let (bare, work) = with_bare_origin();
+        let d = work.path();
+        let other = tempfile::tempdir().unwrap();
+        run(other.path(), &["clone", "-q", bare.path().to_str().unwrap(), "."]).unwrap();
+        conf(other.path());
+        commit(other.path(), "o.txt", "o", "theirs");
+        run(other.path(), &["push", "-q"]).unwrap();
+        commit(d, "w.txt", "w", "mine");
+        fetch(d);
+        run(d, &["merge", "-q", "--no-edit", "origin/main"]).unwrap();
+        let p = push_preview(d).unwrap();
+        assert_eq!(p.total, 2);
+        assert_eq!(p.commits.len(), 2);
+        assert!(p.commits[0].files.is_empty(), "{:?}", p.commits[0].files);
+        assert_eq!(sorted(&p.files), vec![entry("w.txt", FileStatus::Added)]);
+    }
+
+    #[test]
+    fn preview_on_an_empty_remote() {
+        let d = tempfile::tempdir().unwrap();
+        let d = d.path();
+        init(d);
+        commit(d, "a.txt", "a", "one");
+        commit(d, "b c.txt", "b", "two");
+        let bare = tempfile::tempdir().unwrap();
+        run(bare.path(), &["init", "-q", "--bare", "-b", "main"]).unwrap();
+        run(d, &["remote", "add", "origin", bare.path().to_str().unwrap()]).unwrap();
+        let p = push_preview(d).unwrap();
+        assert!(p.new_branch);
+        assert_eq!(p.commits.len(), 2);
+        assert_eq!(sorted(&p.files), vec![entry("a.txt", FileStatus::Added), entry("b c.txt", FileStatus::Added)]);
+    }
+
+    #[test]
+    fn preview_diffs_from_the_one_boundary_commit() {
+        let (_b, work) = with_bare_origin();
+        let d = work.path();
+        create_branch(d, "feat/a").unwrap();
+        commit(d, "a.txt", "changed", "edit");
+        commit(d, "n.txt", "n", "add");
+        let p = push_preview(d).unwrap();
+        assert!(p.new_branch);
+        assert_eq!(p.commits.len(), 2);
+        assert_eq!(sorted(&p.files), vec![entry("a.txt", FileStatus::Modified), entry("n.txt", FileStatus::Added)]);
+    }
+
+    #[test]
+    fn preview_unites_files_over_several_boundary_commits() {
+        let (bare, work) = with_bare_origin();
+        let d = work.path();
+        let other = tempfile::tempdir().unwrap();
+        run(other.path(), &["clone", "-q", bare.path().to_str().unwrap(), "."]).unwrap();
+        conf(other.path());
+        run(other.path(), &["switch", "-q", "-c", "side"]).unwrap();
+        commit(other.path(), "o.txt", "o", "theirs");
+        run(other.path(), &["push", "-q", "-u", "origin", "side"]).unwrap();
+        create_branch(d, "feat/a").unwrap();
+        commit(d, "w.txt", "w", "mine");
+        fetch(d);
+        run(d, &["merge", "-q", "--no-edit", "origin/side"]).unwrap();
+        let p = push_preview(d).unwrap();
+        assert_eq!(p.total, 2);
+        assert_eq!(sorted(&p.files), vec![entry("o.txt", FileStatus::Added), entry("w.txt", FileStatus::Added)]);
+    }
+
+    #[test]
+    fn preview_is_empty_when_pushed() {
+        let (_b, work) = with_bare_origin();
+        let d = work.path();
+        commit(d, "p.txt", "p", "mine");
+        push(d, PushTags::None).unwrap();
+        let p = push_preview(d).unwrap();
+        assert!(p.commits.is_empty() && p.files.is_empty());
+        assert_eq!(p.total, 0);
+    }
+
+    #[test]
+    fn preview_caps_commits() {
+        let (_b, work) = with_bare_origin();
+        let d = work.path();
+        create_branch(d, "feat/many").unwrap();
+        for _ in 0..=PREVIEW_COMMITS {
+            run(d, &["commit", "--allow-empty", "-q", "-m", "n"]).unwrap();
+        }
+        let p = push_preview(d).unwrap();
+        assert_eq!(p.commits.len(), PREVIEW_COMMITS);
+        assert_eq!(p.total, PREVIEW_COMMITS + 1);
+    }
+
+    #[test]
+    fn preview_reports_renames_and_deletes() {
+        let (_b, work) = with_bare_origin();
+        let d = work.path();
+        commit(d, "gone.txt", "g", "more");
+        push(d, PushTags::None).unwrap();
+        run(d, &["mv", "a.txt", "c.txt"]).unwrap();
+        run(d, &["rm", "-q", "gone.txt"]).unwrap();
+        run(d, &["commit", "-q", "-m", "move"]).unwrap();
+        let p = push_preview(d).unwrap();
+        assert_eq!(sorted(&p.commits[0].files), vec![entry("c.txt", FileStatus::Renamed), entry("gone.txt", FileStatus::Deleted)]);
+        assert_eq!(sorted(&p.files), vec![entry("c.txt", FileStatus::Renamed), entry("gone.txt", FileStatus::Deleted)]);
+    }
+
+    #[test]
+    fn preview_keeps_awkward_paths_whole() {
+        let (_b, work) = with_bare_origin();
+        let d = work.path();
+        std::fs::create_dir(d.join("dir with space")).unwrap();
+        commit(d, "dir with space/tab\tż.txt", "1", "odd");
+        let p = push_preview(d).unwrap();
+        assert_eq!(p.commits[0].files[0].path, "dir with space/tab\tż.txt");
+        assert_eq!(p.files[0].path, "dir with space/tab\tż.txt");
+    }
+
+    #[test]
+    fn preview_needs_a_branch_and_a_remote() {
+        let d = tempfile::tempdir().unwrap();
+        init(d.path());
+        commit(d.path(), "a.txt", "a", "one");
+        assert!(push_preview(d.path()).is_err());
+        run(d.path(), &["checkout", "-q", "--detach"]).unwrap();
+        assert!(push_preview(d.path()).is_err());
     }
 }

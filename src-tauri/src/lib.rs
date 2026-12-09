@@ -1026,6 +1026,11 @@ fn git_push_command(path: String, tags: git_actions::PushTags) -> Result<String,
     git_actions::push_command(Path::new(&path), tags)
 }
 
+#[tauri::command(async)]
+fn git_push_preview(path: String) -> Result<git_actions::PushPreview, String> {
+    git_actions::push_preview(Path::new(&path))
+}
+
 #[tauri::command]
 fn git_switch(path: String, branch: String) -> Result<(), String> {
     git::switch(Path::new(&path), &branch)
@@ -1367,6 +1372,7 @@ pub fn run() {
             git_merge,
             git_create_branch,
             git_push,
+            git_push_preview,
             git_fetch,
             git_push_command,
             git_status_summary,
@@ -1757,6 +1763,7 @@ mod acl_tests {
             "git-merge",
             "git-create-branch",
             "git-push",
+            "git-push-preview",
             "git-fetch",
             "git-window-hide",
             "bootstrap",

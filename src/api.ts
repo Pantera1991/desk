@@ -33,6 +33,33 @@ export interface WorktreeState {
 /** Which tags a push carries: none, all, or those on the pushed commits. */
 export type PushTags = "none" | "all" | "follow";
 
+export type FileStatus = "added" | "modified" | "deleted" | "renamed";
+
+/** For a rename `path` is the new path. */
+export interface ChangedFile {
+  path: string;
+  status: FileStatus;
+}
+
+export interface OutCommit {
+  hash: string;
+  subject: string;
+  author: string;
+  time: number;
+  files: ChangedFile[];
+}
+
+/** What a push would send: `commits` are the newest `total` capped, `files` the push as a whole. */
+export interface PushPreview {
+  branch: string;
+  remote: string;
+  remoteBranch: string;
+  newBranch: boolean;
+  commits: OutCommit[];
+  total: number;
+  files: ChangedFile[];
+}
+
 /** Sessions of a card one under another, side by side, or one at a time. */
 export type CardMode = "stack" | "row" | "tabs";
 
@@ -901,6 +928,8 @@ export const api = {
   gitMerge: (path: string, refname: string) => invoke<string>("git_merge", { path, refname }),
   gitCreateBranch: (path: string, name: string) => invoke<string>("git_create_branch", { path, name }),
   gitPush: (path: string, tags: PushTags) => invoke<string>("git_push", { path, tags }),
+  /** The git window: what a push would send. Rejects with a plain string. */
+  gitPushPreview: (path: string) => invoke<PushPreview>("git_push_preview", { path }),
   gitFetch: (path: string) => invoke<string>("git_fetch", { path }),
   /** The command line that pushes the current branch, to run in a terminal. */
   gitPushCommand: (path: string, tags: PushTags) => invoke<string>("git_push_command", { path, tags }),

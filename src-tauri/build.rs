@@ -46,6 +46,7 @@ const COMMANDS: &[&str] = &[
     "git_merge",
     "git_create_branch",
     "git_push",
+    "git_push_preview",
     "git_fetch",
     "git_push_command",
     "git_status_summary",
