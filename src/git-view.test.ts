@@ -3,6 +3,7 @@ import type { Commit, GitRef, RepoRefs } from "./api";
 import type { GraphRow } from "./git-graph";
 import { branchTree } from "./git-refs";
 import {
+  canPush,
   edgePath,
   graphWidth,
   laneX,
@@ -177,6 +178,16 @@ describe("offersPushInTerminal", () => {
     expect(offersPushInTerminal({ ok: false, terminal: false, action: "push" })).toBe(false);
     expect(offersPushInTerminal({ ok: false, terminal: true, action: null })).toBe(false);
     expect(offersPushInTerminal(null)).toBe(false);
+  });
+});
+
+describe("canPush", () => {
+  const base = { project: "/p", refs: sample, error: null, running: null };
+  it("needs a repository on a branch with nothing running", () => {
+    expect(canPush(base)).toBe(true);
+    expect(canPush({ ...base, refs: repo(null, []) })).toBe(false);
+    expect(canPush({ ...base, running: "fetch" })).toBe(false);
+    expect(canPush({ ...base, refs: null, error: "fatal: not a git repository" })).toBe(false);
   });
 });
 

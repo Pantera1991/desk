@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Commit, RepoRefs } from "./api";
+import type { Commit, PushPreview, PushTags, RepoRefs } from "./api";
 import { layoutGraph } from "./git-graph";
 import { busyAsker, type GitReport } from "./git-link";
 import { GitModel, LOG_PAGE } from "./git-model";
@@ -27,7 +27,8 @@ function setup(over: Partial<ConstructorParameters<typeof GitModel>[0]["api"]> =
     gitCheckout: vi.fn(async () => "ok"),
     gitMerge: vi.fn(async () => "ok"),
     gitCreateBranch: vi.fn(async () => "ok"),
-    gitPush: vi.fn(async () => "pushed"),
+    gitPush: vi.fn(async (_p: string, _tags: PushTags) => "pushed"),
+    gitPushPreview: vi.fn(async (_p: string): Promise<PushPreview> => ({ remote: "origin", branch: "dev", remoteBranch: "dev", newBranch: false, total: 0, commits: [], files: [] })),
     gitFetch: vi.fn(async () => "fetched"),
     ...over,
   };
@@ -55,6 +56,33 @@ describe("GitModel", () => {
     await first;
     expect(model.project).toBe("/b");
     expect(model.refs?.head).toBe("b");
+  });
+
+  it("a push passes its tags on and remembers them", async () => {
+    const { model, api } = setup();
+    await model.setProject("/a");
+    expect(model.pushTags).toBe("none");
+    await model.run("push", undefined, undefined, "follow");
+    expect(api.gitPush).toHaveBeenCalledWith("/a", "follow");
+    expect(model.pushTags).toBe("follow");
+  });
+
+  it("a failing preview leaves a push failure and returns null", async () => {
+    const { model } = setup({ gitPushPreview: vi.fn(() => Promise.reject("HEAD is not on a branch")) });
+    await model.setProject("/a");
+    expect(await model.preview()).toBeNull();
+    expect(model.result).toEqual({ ok: false, message: "HEAD is not on a branch", terminal: false, action: "push" });
+  });
+
+  it("a preview while an action runs returns null without asking", async () => {
+    const push = deferred<string>();
+    const { model, api } = setup({ gitPush: vi.fn(() => push.promise) });
+    await model.setProject("/a");
+    const first = model.run("push");
+    expect(await model.preview()).toBeNull();
+    expect(api.gitPushPreview).not.toHaveBeenCalled();
+    push.resolve("ok");
+    await first;
   });
 
   it("actions are refused while one runs", async () => {

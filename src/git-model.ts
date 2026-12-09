@@ -1,7 +1,7 @@
 // The git window's model: refs, the paged log and its graph, and the actions.
 // No DOM and no events: the page gives it `changed`, `report`, `busy`, `confirm`.
 
-import type { api, Commit, RepoRefs } from "./api";
+import type { api, Commit, PushPreview, PushTags, RepoRefs } from "./api";
 import { layoutGraph, type GraphRow, type GraphState } from "./git-graph";
 import type { GitReport } from "./git-link";
 import { gitFailure, type GitAction } from "./git-refs";
@@ -19,7 +19,7 @@ export interface GitResult {
 }
 
 export interface GitModelDeps {
-  api: Pick<typeof api, "gitRefs" | "gitLog" | "gitCheckout" | "gitMerge" | "gitCreateBranch" | "gitPush" | "gitFetch">;
+  api: Pick<typeof api, "gitRefs" | "gitLog" | "gitCheckout" | "gitMerge" | "gitCreateBranch" | "gitPush" | "gitPushPreview" | "gitFetch">;
   /** Called whenever the state changed. */
   changed(): void;
   report(r: GitReport): void;
@@ -38,6 +38,8 @@ export class GitModel {
   result: GitResult | null = null;
   /** No more pages. */
   done = false;
+  /** The tags of the last push started: the terminal fallback pushes the same. */
+  pushTags: PushTags = "none";
 
   private graph: GraphState | undefined;
   /** Like TreeView.loading: an answer with an older ticket is dropped. */
@@ -177,14 +179,30 @@ export class GitModel {
     this.deps.changed();
   }
 
-  /** `ref` is a full refname (checkout, merge); `name` the new branch (newBranch). */
-  async run(action: GitAction | "fetch", ref?: string, name?: string): Promise<void> {
+  /** What a push would send; null when there is no project, an action runs or the preview fails (the result says why). */
+  async preview(): Promise<PushPreview | null> {
+    const project = this.project;
+    if (project === null || this.running !== null) return null;
+    try {
+      return await this.deps.api.gitPushPreview(project);
+    } catch (e) {
+      if (this.project === project) {
+        this.result = { ok: false, message: gitFailure(e).message, terminal: false, action: "push" };
+        this.deps.changed();
+      }
+      return null;
+    }
+  }
+
+  /** `ref` is a full refname (checkout, merge); `name` the new branch (newBranch); `tags` only for push. */
+  async run(action: GitAction | "fetch", ref?: string, name?: string, tags: PushTags = "none"): Promise<void> {
     if ((action === "checkout" || action === "merge") && ref === undefined) throw new Error(`${action} needs a ref`);
     if (action === "newBranch" && name === undefined) throw new Error("newBranch needs a name");
     const project = this.project;
     if (project === null || this.running !== null) return;
 
     this.running = action;
+    if (action === "push") this.pushTags = tags;
     this.result = null;
     this.deps.changed();
 
@@ -203,7 +221,7 @@ export class GitModel {
 
       let outcome: GitResult;
       try {
-        outcome = { ok: true, message: await this.call(project, action, ref, name), terminal: false, action };
+        outcome = { ok: true, message: await this.call(project, action, ref, name, tags), terminal: false, action };
       } catch (e) {
         outcome = { ok: false, ...gitFailure(e), action };
       }
@@ -228,7 +246,7 @@ export class GitModel {
       : t("gitWin.busyMerge", { name: folder, from: label, into: this.refs?.head ?? "HEAD" });
   }
 
-  private call(project: string, action: GitAction | "fetch", ref?: string, name?: string): Promise<string> {
+  private call(project: string, action: GitAction | "fetch", ref: string | undefined, name: string | undefined, tags: PushTags): Promise<string> {
     const { api } = this.deps;
     switch (action) {
       case "checkout":
@@ -238,7 +256,7 @@ export class GitModel {
       case "newBranch":
         return api.gitCreateBranch(project, name as string);
       case "push":
-        return api.gitPush(project, "none");
+        return api.gitPush(project, tags);
       case "fetch":
         return api.gitFetch(project);
     }

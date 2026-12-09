@@ -1,6 +1,7 @@
 // The git window and the main window talk through two events, like the files
 // window (files-link.ts). Both pages import this file.
 
+import type { PushTags } from "./api";
 import type { FilesSettings } from "./files-link";
 
 /** main -> git. */
@@ -21,7 +22,7 @@ export type GitReport =
   /** Is a session working in `project`? Answered by `busy` with the same `id`. */
   | { op: "busy?"; id: number; project: string }
   /** Push needs a terminal: the main window types the command into the project's session. */
-  | { op: "pushInTerminal"; project: string };
+  | { op: "pushInTerminal"; project: string; tags: PushTags };
 
 export const TO_GIT = "git:do";
 export const TO_MAIN_GIT = "git:said";

@@ -126,6 +126,11 @@ export function offersPushInTerminal(r: { ok: boolean; terminal: boolean; action
   return r !== null && !r.ok && r.terminal && r.action === "push";
 }
 
+/** Push is offered on a branch of a repository, with nothing else running. */
+export function canPush(m: { project: string | null; refs: RepoRefs | null; error: string | null; running: unknown }): boolean {
+  return pageState(m) === "repo" && m.running === null && m.refs?.head != null;
+}
+
 /** What the page shows: a hint line, nothing yet, or the repository. */
 export function pageState(m: {
   project: string | null;

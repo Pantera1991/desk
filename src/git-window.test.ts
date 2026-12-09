@@ -234,16 +234,16 @@ describe("GitWindowLink", () => {
 
   it("pushInTerminal asks Rust for the command and opens a run tile", async () => {
     const { c } = await make();
-    say({ op: "pushInTerminal", project: "/p" });
+    say({ op: "pushInTerminal", project: "/p", tags: "all" });
     await flush();
-    expect(m.gitPushCommand).toHaveBeenCalledWith("/p", "none");
+    expect(m.gitPushCommand).toHaveBeenCalledWith("/p", "all");
     expect(c.runInTerminal).toHaveBeenCalledWith("/p", "git push");
   });
 
   it("pushInTerminal that Rust refuses toasts and opens no tile", async () => {
     m.gitPushCommand.mockImplementationOnce(() => Promise.reject("no remote"));
     const { c } = await make();
-    say({ op: "pushInTerminal", project: "/p" });
+    say({ op: "pushInTerminal", project: "/p", tags: "none" });
     await flush();
     expect(m.toast).toHaveBeenCalledWith("no remote", { kind: "error" });
     expect(c.runInTerminal).not.toHaveBeenCalled();

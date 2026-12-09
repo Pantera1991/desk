@@ -121,7 +121,7 @@ export class GitWindowLink {
         return this.emit({ op: "busy", id: r.id, busy: this.ctx.busy(r.project) });
       case "pushInTerminal": {
         const project = r.project;
-        void api.gitPushCommand(project, "none").then(
+        void api.gitPushCommand(project, r.tags).then(
           (command) => this.ctx.runInTerminal(project, command),
           (err) => toast(String(err), { kind: "error" }),
         );

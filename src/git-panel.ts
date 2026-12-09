@@ -8,6 +8,7 @@ import type { GitReport } from "./git-link";
 import type { GitModel } from "./git-model";
 import { branchTree, commitDate, gitFailure, labelsByCommit, type GitAction } from "./git-refs";
 import {
+  canPush,
   graphWidth,
   listChange,
   menuItems,
@@ -19,6 +20,7 @@ import {
   type TreeRow,
 } from "./git-view";
 import { t } from "./i18n";
+import { pushBox } from "./push-box";
 import { escapeHtml } from "./tile";
 import { textBox } from "./ui";
 
@@ -52,6 +54,8 @@ export class GitPanel {
   private selected: string | null = null;
   /** A newer tree click wins over an older one still loading pages. */
   private tipTicket = 0;
+  /** The preview is loading or the dialog is open: a second Push does nothing. */
+  private pushing = false;
   private menu: HTMLElement | null = null;
   private unlisten: () => void = () => undefined;
 
@@ -65,7 +69,7 @@ export class GitPanel {
       <header class="git-bar">
         <span class="git-project"></span><span class="git-head"></span><span class="git-spin" hidden></span>
         <span class="git-gap"></span>
-        <button data-a="fetch"></button><button data-a="refresh">⟳</button>
+        <button data-a="push"></button><button data-a="fetch"></button><button data-a="refresh">⟳</button>
       </header>
       <div class="git-banner" hidden></div>
       <div class="git-result" hidden><span class="git-msg"></span><button data-a="pushInTerminal"></button></div>
@@ -86,12 +90,13 @@ export class GitPanel {
 
     this.el.addEventListener("click", (e) => {
       const a = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-a]")?.dataset.a;
-      if (a === "fetch") this.guard(this.model.run("fetch"));
+      if (a === "push") this.guard(this.openPush());
+      else if (a === "fetch") this.guard(this.model.run("fetch"));
       else if (a === "refresh") {
         this.model.clearResult();
         this.guard(this.model.reload());
       } else if (a === "pushInTerminal" && this.model.project !== null && offersPushInTerminal(this.model.result)) {
-        this.say({ op: "pushInTerminal", project: this.model.project });
+        this.say({ op: "pushInTerminal", project: this.model.project, tags: this.model.pushTags });
       }
     });
     this.tree.addEventListener("click", (e) => {
@@ -145,6 +150,9 @@ export class GitPanel {
     this.el.querySelector<HTMLElement>(".git-spin")!.hidden = !running;
     const fetch = this.bar.querySelector<HTMLButtonElement>('[data-a="fetch"]')!;
     const refresh = this.bar.querySelector<HTMLButtonElement>('[data-a="refresh"]')!;
+    const pushBtn = this.bar.querySelector<HTMLButtonElement>('[data-a="push"]')!;
+    pushBtn.textContent = t("gitWin.push");
+    pushBtn.disabled = this.pushing || !canPush(m);
     fetch.textContent = t("gitWin.fetch");
     refresh.title = t("gitWin.refresh");
     refresh.setAttribute("aria-label", t("gitWin.refresh"));
@@ -351,7 +359,26 @@ export class GitPanel {
     if (action === "newBranch") {
       const name = await textBox(t("gitWin.branchName"), { placeholder: "feat/…" });
       if (name) await this.model.run("newBranch", undefined, name);
-    } else if (action === "push") await this.model.run("push");
+    } else if (action === "push") await this.openPush();
     else await this.model.run(action, ref);
+  }
+
+  /** The preview, then the dialog, then the push with the tags it chose. */
+  private async openPush(): Promise<void> {
+    if (this.pushing) return;
+    const project = this.model.project;
+    if (project === null) return;
+    this.pushing = true;
+    this.render();
+    try {
+      const p = await this.model.preview();
+      if (p === null) return;
+      const name = project.split(/[\\/]/).filter(Boolean).pop() ?? project;
+      const tags = await pushBox(name, p);
+      if (tags !== null && this.model.project === project) await this.model.run("push", undefined, undefined, tags);
+    } finally {
+      this.pushing = false;
+      this.render();
+    }
   }
 }
