@@ -1271,6 +1271,8 @@ mod tests {
         assert_eq!(sorted(&p.files), vec![entry("c.txt", FileStatus::Renamed), entry("gone.txt", FileStatus::Deleted)]);
     }
 
+    // Windows has no file with a tab in its name to make.
+    #[cfg(not(windows))]
     #[test]
     fn preview_keeps_awkward_paths_whole() {
         let (_b, work) = with_bare_origin();
