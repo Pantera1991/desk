@@ -380,6 +380,8 @@ export interface SessionState {
   message: string | null;
   /** One line on what the state is about: the tool and its input, or what Claude said last. */
   detail: string | null;
+  /** What Claude left running when its turn ended (`Stop`): shells, agents. */
+  background: number;
   /** The Claude Code conversation in the tile. */
   sessionId: string | null;
   /** What was typed (`UserPromptSubmit` only). */

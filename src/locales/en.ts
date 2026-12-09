@@ -18,6 +18,7 @@ export const en: Messages = {
   "state.waiting": "waiting for you",
   "state.waitingShort": "waiting",
   "state.done": "done",
+  "state.background": "background",
   "state.idle": "idle",
   "state.shell": "shell",
   "state.starting": "starting",

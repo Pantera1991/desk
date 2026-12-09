@@ -17,6 +17,7 @@ export const pl = {
   "state.waiting": "czeka na ciebie",
   "state.waitingShort": "czeka",
   "state.done": "gotowe",
+  "state.background": "w tle",
   "state.idle": "bezczynna",
   "state.shell": "shell",
   "state.starting": "start",

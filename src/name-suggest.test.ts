@@ -9,6 +9,7 @@ const state = (over: Partial<SessionState> = {}): SessionState => ({
   ts: 1,
   message: null,
   detail: null,
+  background: 0,
   sessionId: "c1",
   prompt: "dodaj zegar do paska",
   transcript: "/t/c1.jsonl",
