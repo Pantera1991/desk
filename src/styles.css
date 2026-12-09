@@ -1759,6 +1759,36 @@ html.dragging-card .tile .term {
   box-shadow: inset 0 0 0 1px var(--dim);
 }
 
+/* Where a project comes from, between its path and its tags: the path gives way first. */
+.palette .row .origin {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: color-mix(in srgb, var(--fg) 72%, var(--panel));
+}
+
+/* A GitHub repo: the same empty ring as a repo not cloned yet. */
+.palette .row .origin.gh::before {
+  content: "";
+  display: inline-block;
+  width: calc(7px * var(--ui-scale));
+  height: calc(7px * var(--ui-scale));
+  margin-right: calc(6px * var(--ui-scale));
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--dim);
+}
+
+/* Git with no remote: what an empty project made instead of a clone looks like. */
+.palette .row .origin.local {
+  color: var(--waiting);
+  opacity: 0.8;
+}
+
+.palette .row .origin.none {
+  color: var(--dim);
+}
+
 /* Options: a head, the groups on the left with the chosen one beside them, a foot. */
 .dialog.settings {
   width: min(860px, 92vw);

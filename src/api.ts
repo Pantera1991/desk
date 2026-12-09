@@ -8,6 +8,14 @@ export interface Project {
   isGit: boolean;
   worktreeOf: string | null;
   claudeSessions: number;
+  /** The repo's git remotes, `origin` first; empty without git or remotes (discovery.rs). */
+  remotes: Remote[];
+}
+
+/** A git remote as the repo's config names it. */
+export interface Remote {
+  name: string;
+  url: string;
 }
 
 /** What a linked git worktree holds (worktrees.rs). */
@@ -848,6 +856,8 @@ export const api = {
   worktreeStates: (paths: string[]) => invoke<(WorktreeState | null)[]>("worktree_states", { paths }),
   /** Bytes on disk; null when not a worktree or the count took too long. */
   worktreeSize: (path: string) => invoke<number | null>("worktree_size", { path }),
+  /** Bytes a project folder takes, without the folders in `skip`; null when the count took too long. */
+  projectSize: (path: string, skip: string[]) => invoke<number | null>("project_size", { path, skip }),
   /** `git worktree remove`, never forced. `expectMerged`: refuse when it is no longer merged. */
   worktreeRemove: (path: string, expectMerged: boolean) => invoke<void>("worktree_remove", { path, expectMerged }),
   usage: (agents: string[]) => invoke<Usage[]>("usage", { agents }),

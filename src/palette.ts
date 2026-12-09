@@ -4,13 +4,15 @@
 import type { AgentInfo, GithubRepo, Project } from "./api";
 import { exactRepo, matchRepos, repoName } from "./github";
 import { t } from "./i18n";
-import { ago, rows, shortPath, type Row } from "./projects";
+import { originView, repoKeys } from "./origin";
+import { ago, repoPaths, rows, shortPath, type Row } from "./projects";
 import { escapeHtml } from "./tile";
 import { choiceBox, toast } from "./ui";
 import { formatSize } from "./upload-view";
 import { removeQuestion, worktreeLabel, worktreeMeta, type RemovalQueue, type WorktreeStore } from "./worktrees";
 import { keysIn } from "./keys";
 import { PLATFORM, shortcut } from "./platform";
+import type { ProjectSizes } from "./project-size";
 
 export interface PaletteContext {
   home: () => string;
@@ -35,6 +37,8 @@ export interface PaletteContext {
   cloneRepo: (repo: GithubRepo, agent: string) => void;
   /** Lives as long as the app, so a second ⌘P starts from the last known states. */
   worktrees: WorktreeStore;
+  /** How much each project folder takes on disk, remembered between starts. */
+  sizes: ProjectSizes;
   /** An open tile or a running session of any agent in this path. */
   isBusy: (path: string) => boolean;
   /** Removes worktrees in the background, one after another (a removal can take minutes). */
@@ -130,6 +134,7 @@ export class Palette {
     this.all = await this.ctx.projects();
     this.refresh();
     this.loadWorktrees();
+    this.loadSizes();
   }
 
   close(): void {
@@ -142,6 +147,15 @@ export class Palette {
   private loadWorktrees(): void {
     const paths = this.all.filter((p) => p.worktreeOf).map((p) => p.path);
     void this.ctx.worktrees.refresh(paths, () => this.refresh());
+  }
+
+  /** Each project's size, counted in the background; its worktrees inside it are counted on their own. */
+  private loadSizes(): void {
+    const inside = (w: Project, p: Project) => w.path.startsWith(p.path + "/") || w.path.startsWith(p.path + "\\");
+    const items = this.all
+      .filter((p) => !p.worktreeOf)
+      .map((p) => ({ path: p.path, skip: this.all.filter((w) => w.worktreeOf === p.path && inside(w, p)).map((w) => w.path) }));
+    this.ctx.sizes.refresh(items, () => this.refresh());
   }
 
 
@@ -158,6 +172,7 @@ export class Palette {
     if (!this.el) return;
     this.refresh();
     this.loadWorktrees();
+    this.loadSizes();
   }
 
   /** Re-render after open/running/autostart state changed. */
@@ -170,8 +185,12 @@ export class Palette {
     const store = this.ctx.worktrees;
     const r = rows(this.all, q, { state: (path) => store.state(path), busy: this.ctx.isBusy, expanded: this.expanded, now: Date.now() });
     this.shown = r.slice(0, MAX_ROWS);
+    // Not offered to clone: a repo a project already comes from, or one whose name a folder has.
     const local = new Set(this.all.map((p) => p.name.toLowerCase()));
-    this.remote = matchRepos(this.repos, q, 5).filter((repo) => !local.has(repoName(repo).toLowerCase()));
+    const cloned = new Set(this.all.flatMap((p) => repoKeys(p.remotes)));
+    this.remote = matchRepos(this.repos, q, 5).filter(
+      (repo) => !local.has(repoName(repo).toLowerCase()) && !cloned.has(repo.fullName.toLowerCase()),
+    );
     const n = this.shown.length + this.remote.length;
     if (keep === null) this.selected = this.defaultRow(q);
     else this.selected = Math.max(0, this.indexOf(keep));
@@ -204,12 +223,15 @@ export class Palette {
   }
 
   /** Enter's row until you move: a project or repo called exactly what you
-   *  typed (a local one first), else the best match on top. */
+   *  typed (a local folder, then a local project's repo, then GitHub), else
+   *  the best match on top. */
   private defaultRow(q: string): number {
     const name = q.trim().toLowerCase();
     if (!name) return 0;
     const local = this.shown.findIndex((r) => !r.fold && r.project.name.toLowerCase() === name);
     if (local >= 0) return local;
+    const clone = this.shown.findIndex((r) => !r.fold && repoPaths(r.project).some((path) => path.split("/").pop()!.toLowerCase() === name));
+    if (clone >= 0) return clone;
     const repo = exactRepo(this.remote, name);
     return repo >= 0 ? this.shown.length + repo : 0;
   }
@@ -263,11 +285,45 @@ export class Palette {
     const meta = row.parent ? worktreeMeta(row.state, this.ctx.worktrees.size(p.path)) : "";
     const notes = [row.parent && !listed ? `worktree ${row.parent.name}` : "", meta].filter(Boolean);
     const parent = notes.length ? `<span class="dim"> · ${escapeHtml(notes.join(" · "))}</span>` : "";
+    // A project's own row: how much it takes and where it comes from.
+    const size = row.parent ? "" : this.sizeNote(p);
+    const origin = row.parent ? "" : this.originHtml(p);
     return `<div class="row ${i === this.selected ? "sel" : ""} ${row.parent ? "child" : ""}" data-i="${i}">
       <span class="dot" style="background:${this.ctx.color(p.path)}"></span>
-      <span class="name">${name}${parent}</span>
+      <span class="name">${name}${parent}${size}</span>
       <span class="path">${escapeHtml(shortPath(p.path, this.ctx.home()))}</span>
-      ${tags}<span class="age">${ago(p.lastActiveMs)}</span></div>`;
+      ${origin}${tags}<span class="age">${ago(p.lastActiveMs)}</span></div>`;
+  }
+
+  /** The GitHub repo, another remote, "local only" or "no git"; every remote on hover. */
+  private originHtml(p: Project): string {
+    const v = originView(p);
+    return `<span class="origin ${v.kind}" title="${escapeHtml(v.title)}">${escapeHtml(v.text)}</span>`;
+  }
+
+  /**
+   * " · 136.8 GB" after a project's name: its folder and the worktrees counted
+   * so far, once the folder is counted; on hover, how that splits. A worktree
+   * without its repo's row shows its own size.
+   */
+  private sizeNote(p: Project): string {
+    const store = this.ctx.worktrees;
+    if (p.worktreeOf) {
+      const own = store.size(p.path);
+      return own === undefined ? "" : `<span class="dim"> · ${formatSize(own)}</span>`;
+    }
+    const folder = this.ctx.sizes.get(p.path);
+    if (folder === undefined) return "";
+    const sized = this.all.filter((w) => w.worktreeOf === p.path && store.size(w.path) !== undefined);
+    const merged = sized.filter((w) => {
+      const s = store.state(w.path);
+      return !!s?.merged && s.dirty === 0;
+    });
+    const sum = (list: Project[]) => list.reduce((total, w) => total + (store.size(w.path) ?? 0), 0);
+    const lines = [t("palette.sizeFolder", { size: formatSize(folder) })];
+    if (sized.length) lines.push(t("palette.sizeWorktrees", { n: sized.length, size: formatSize(sum(sized)) }));
+    if (merged.length) lines.push(t("palette.sizeMerged", { n: merged.length, size: formatSize(sum(merged)) }));
+    return `<span class="dim" title="${escapeHtml(lines.join("\n"))}"> · ${formatSize(folder + sum(sized))}</span>`;
   }
 
   private repoHtml(repo: GithubRepo, i: number): string {

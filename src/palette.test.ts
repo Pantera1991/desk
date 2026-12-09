@@ -12,6 +12,7 @@ vi.mock("./tile", () => ({ escapeHtml: (s: string) => s.replace(/&/g, "&amp;").r
 
 import { setLanguage, t } from "./i18n";
 import { Palette, type PaletteContext } from "./palette";
+import { ProjectSizes } from "./project-size";
 import { RemovalQueue, WorktreeStore, type RemovalStep } from "./worktrees";
 
 const DAY = 86_400_000;
@@ -50,6 +51,7 @@ const p = (path: string, daysAgo: number, worktreeOf: string | null = null): Pro
   isGit: true,
   worktreeOf,
   claudeSessions: 0,
+  remotes: [],
 });
 
 const st = (path: string, over: Partial<WorktreeState> = {}): WorktreeState => ({
@@ -140,6 +142,7 @@ function context(w: World): PaletteContext {
       size: async () => 1024,
     }),
     isBusy: (path) => w.busy.has(path) || w.running.has(path),
+    sizes: new ProjectSizes({ size: async () => null }),
     removals: new RemovalQueue({
       remove: async (path, expectMerged) => {
         await w.slow;
@@ -476,6 +479,48 @@ describe("palette worktrees", () => {
     expect(shown()[3]).toMatch(/^> other/);
   });
 
+  it("does not offer to clone a repo a project already comes from, and Enter opens that project", async () => {
+    const w = world();
+    const dock = { ...p("/h/loading-dock", 1), remotes: [{ name: "origin", url: "git@github.com:acme/trucks.git" }] };
+    w.projects = [REPO, dock];
+    const ctx = context(w);
+    const opened: string[] = [];
+    const cloned: string[] = [];
+    ctx.open = (path) => void opened.push(path);
+    ctx.cloneRepo = (repo) => void cloned.push(repo.fullName);
+    ctx.repos = async () => [
+      { fullName: "Acme/Trucks", description: null, private: true },
+      { fullName: "acme/other", description: null, private: true },
+    ];
+    const palette = new Palette(ctx);
+    await palette.show();
+    await settle();
+    input.value = "trucks";
+    input.fire("input", {});
+    expect(shown().join("\n")).not.toContain("Acme/Trucks");
+    expect(shown()[0]).toMatch(/^> loading-dock/);
+    key("Enter");
+    await settle();
+    expect(opened).toEqual(["/h/loading-dock"]);
+    expect(cloned).toEqual([]);
+  });
+
+  it("counts the size of each project, without its worktrees inside it", async () => {
+    const w = world();
+    const inner = p("/h/desk/trees/a", 1, "/h/desk");
+    w.projects = [REPO, inner, M1, OTHER];
+    const ctx = context(w);
+    const counted: [string, string[]][] = [];
+    ctx.sizes = new ProjectSizes({ size: async (path, skip) => (counted.push([path, skip]), 1) });
+    const palette = new Palette(ctx);
+    await palette.show();
+    await settle();
+    expect(counted).toEqual([
+      ["/h/desk", ["/h/desk/trees/a"]],
+      ["/h/other", []],
+    ]);
+  });
+
   it("states arriving after close do not throw", async () => {
     const w = world();
     let release!: () => void;
@@ -486,5 +531,58 @@ describe("palette worktrees", () => {
     release();
     await settle();
     expect(palette.isOpen).toBe(false);
+  });
+});
+
+describe("palette origin and size", () => {
+  const MB = 1024 ** 2;
+  /** The HTML of the row whose name starts with `name`. */
+  const row = (name: string) => list.innerHTML.split('<div class="row').find((h) => h.includes(`class="name">${name}`) || h.includes(`</span> ${name}`)) ?? "";
+
+  it("says where each project comes from, and nothing on worktree rows", async () => {
+    const w = world();
+    const repo = { ...REPO, remotes: [{ name: "origin", url: "git@github.com:o/r.git" }] };
+    const plain = { ...p("/h/plain", 6), isGit: false };
+    w.projects = [repo, M1, OTHER, plain];
+    await opened(w);
+    expect(row("desk")).toContain('class="origin gh"');
+    expect(row("desk")).toContain(">o/r<");
+    expect(row("other")).toContain('class="origin local"');
+    expect(row("other")).toContain(t("palette.originLocal"));
+    expect(row("plain")).toContain('class="origin none"');
+    expect(row("plain")).toContain(t("palette.originNone"));
+    input.value = "m1";
+    input.fire("input", {});
+    expect(row("m1")).toContain("worktree desk");
+    expect(row("m1")).not.toContain('class="origin');
+  });
+
+  it("shows a project's size with its worktrees once its folder is counted", async () => {
+    const w = world();
+    w.projects = [REPO, M1, OTHER];
+    const ctx = context(w);
+    ctx.worktrees = new WorktreeStore({ states: async (paths) => paths.map((x) => w.states[x] ?? null), size: async () => 512 * MB });
+    ctx.sizes = new ProjectSizes({ size: async (path) => (path === REPO.path ? 1024 * MB : null) });
+    const palette = new Palette(ctx);
+    await palette.show();
+    await settle();
+    const desk = row("desk");
+    expect(desk).toContain(" · 1.5 GB");
+    for (const line of [
+      t("palette.sizeFolder", { size: "1.0 GB" }),
+      t("palette.sizeWorktrees", { n: 1, size: "512.0 MB" }),
+      t("palette.sizeMerged", { n: 1, size: "512.0 MB" }),
+    ]) {
+      expect(desk).toContain(line);
+    }
+    expect(row("other")).not.toMatch(/ · \d/);
+  });
+
+  it("a worktree whose repo is not listed shows its own size", async () => {
+    const w = world();
+    const lone = p("/h/wt/lone", 1, "/h/gone");
+    w.projects = [lone];
+    await opened(w);
+    expect(row("lone")).toContain(" · 1.0 KB");
   });
 });

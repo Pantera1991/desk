@@ -1001,6 +1001,15 @@ fn worktree_size(path: String) -> Option<u64> {
     worktrees::dir_size(path, std::time::Duration::from_secs(20))
 }
 
+/// Bytes a project folder takes on disk, without the folders in `skip` (its
+/// worktrees inside it, counted on their own). A big build folder takes a
+/// minute to count, so the limit is long.
+#[tauri::command(async)]
+fn project_size(path: String, skip: Vec<String>) -> Option<u64> {
+    let skip: Vec<PathBuf> = skip.into_iter().map(PathBuf::from).collect();
+    worktrees::dir_size_skipping(Path::new(&path), &skip, std::time::Duration::from_secs(300))
+}
+
 #[tauri::command(async)]
 fn worktree_remove(path: String, expect_merged: bool) -> Result<(), String> {
     worktrees::remove(Path::new(&path), expect_merged)
@@ -1316,6 +1325,7 @@ pub fn run() {
             git_switch,
             worktree_states,
             worktree_size,
+            project_size,
             worktree_remove,
             git_status_summary,
             list_projects,

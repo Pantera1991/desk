@@ -1,5 +1,6 @@
 // Palette list: fuzzy matching and worktrees grouped under their main repo.
 import type { Project, WorktreeState } from "./api";
+import { parseRemote } from "./origin";
 
 export interface Row {
   project: Project;
@@ -60,7 +61,14 @@ function rank(query: string, p: Project, parent?: Project): number {
   const byName = fuzzyScore(query, p.name);
   const byParent = parent ? fuzzyScore(query, parent.name) - 50 : -1;
   const byPath = fuzzyScore(query, p.path) - 200;
-  return Math.max(byName, byParent, byPath);
+  // The repo it was cloned from: its name like a parent's, "owner/repo" like a path.
+  const byRepo = repoPaths(p).flatMap((path) => [fuzzyScore(query, path.slice(path.lastIndexOf("/") + 1)) - 50, fuzzyScore(query, path) - 200]);
+  return Math.max(byName, byParent, byPath, ...byRepo);
+}
+
+/** "owner/repo" of each remote a project has. */
+export function repoPaths(p: Project): string[] {
+  return p.remotes.flatMap((r) => parseRemote(r.url)?.path ?? []);
 }
 
 /**

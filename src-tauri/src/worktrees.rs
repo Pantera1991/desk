@@ -229,6 +229,12 @@ fn delete_branch_at(main: &Path, branch: &str, sha: &str) {
 /// Bytes of the files under `path`, links not followed; `None` when it is
 /// not a folder or the count ran past `limit`.
 pub fn dir_size(path: &Path, limit: Duration) -> Option<u64> {
+    dir_size_skipping(path, &[], limit)
+}
+
+/// `dir_size` without the folders in `skip` (a project's worktrees that lie
+/// inside it, counted on their own).
+pub fn dir_size_skipping(path: &Path, skip: &[PathBuf], limit: Duration) -> Option<u64> {
     if !std::fs::symlink_metadata(path).ok()?.is_dir() {
         return None;
     }
@@ -244,7 +250,10 @@ pub fn dir_size(path: &Path, limit: Duration) -> Option<u64> {
             // DirEntry::metadata does not follow a link.
             let Ok(meta) = entry.metadata() else { continue };
             if meta.is_dir() {
-                dirs.push(entry.path());
+                let sub = entry.path();
+                if !skip.contains(&sub) {
+                    dirs.push(sub);
+                }
             } else if meta.is_file() {
                 total += meta.len();
             }
@@ -685,5 +694,16 @@ mod tests {
         fs::write(tmp.path().join("one"), "123").unwrap();
         assert_eq!(dir_size(&tmp.path().join("one"), Duration::from_secs(5)), None);
         assert_eq!(dir_size(&tmp.path().join("missing"), Duration::from_secs(5)), None);
+    }
+
+    #[test]
+    fn dir_size_skips_listed_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir(tmp.path().join("wt")).unwrap();
+        fs::write(tmp.path().join("one"), "123").unwrap();
+        fs::write(tmp.path().join("wt/two"), "12345").unwrap();
+        let limit = Duration::from_secs(5);
+        assert_eq!(dir_size_skipping(tmp.path(), &[], limit), Some(8));
+        assert_eq!(dir_size_skipping(tmp.path(), &[tmp.path().join("wt")], limit), Some(3));
     }
 }
