@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   add,
   cardLayout,
+  toggleFold,
   autoColumns,
   autoLanes,
   distribute,
@@ -248,8 +249,31 @@ describe("lanes", () => {
     expect(cardLayout("row", 3, 0)).toBe("stack");
     expect(cardLayout("row", 3, 1)).toBe("row");
     expect(cardLayout("row", 3, 3)).toBe("row");
-    // Tabs show one session whatever is folded.
-    expect(cardLayout("tabs", 3, 0)).toBe("tabs");
     expect(cardLayout("stack", 3, 0)).toBe("stack");
+  });
+
+  it("a card in tabs with every session folded stacks their headers", () => {
+    // Tabs always show one session unfolded: a card of several tabs could not be folded at all.
+    expect(cardLayout("tabs", 3, 0)).toBe("stack");
+    expect(cardLayout("tabs", 3, 1)).toBe("tabs");
+  });
+
+  it("folding in a card showing tabs folds the whole card", () => {
+    const tabs = { tabbed: true, tabs: true };
+    expect(toggleFold(["x"], "b", ["a", "b", "c"], tabs)).toEqual(["x", "a", "b", "c"]);
+    // A session left folded from before the card turned to tabs: still a fold, never a silent unfold.
+    expect(toggleFold(["b"], "b", ["a", "b", "c"], tabs)).toEqual(["a", "b", "c"]);
+    // Too low for its sessions, a stacked card shows tabs as well.
+    expect(toggleFold([], "a", ["a", "b"], { tabbed: true, tabs: false })).toEqual(["a", "b"]);
+  });
+
+  it("unfolding a session of a folded card set to tabs brings the tabs back", () => {
+    expect(toggleFold(["x", "a", "b", "c"], "b", ["a", "b", "c"], { tabbed: false, tabs: true })).toEqual(["x"]);
+  });
+
+  it("one under another or side by side, a session folds and unfolds alone", () => {
+    const stack = { tabbed: false, tabs: false };
+    expect(toggleFold(["a"], "b", ["a", "b", "c"], stack)).toEqual(["a", "b"]);
+    expect(toggleFold(["a", "b"], "b", ["a", "b", "c"], stack)).toEqual(["a"]);
   });
 });

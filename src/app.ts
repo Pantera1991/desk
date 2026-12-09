@@ -1532,9 +1532,14 @@ export class App {
   private toggleMinimized(key?: string): void {
     const target = key ?? this.active;
     if (!target || !this.tiles.has(target)) return;
-    const on = !this.layout.minimized.includes(target);
-    this.layout.minimized = on ? [...this.layout.minimized, target] : this.layout.minimized.filter((k) => k !== target);
-    if (on && this.fullscreen === target) this.toggleFullscreen(target);
+    const project = this.projectOf(target);
+    const mates = L.flatten(this.layout.lanes).filter((k) => this.tiles.has(k) && this.projectOf(k) === project);
+    const tabs = mates.length > 1 && this.layout.modes[project] === "tabs";
+    this.layout.minimized = L.toggleFold(this.layout.minimized, target, mates, { tabbed: this.tabbed.has(project), tabs });
+    const on = this.layout.minimized.includes(target);
+    // A card back to its tabs shows the session that was unfolded.
+    if (!on && tabs) this.layout.tabs[project] = target;
+    if (this.fullscreen !== null && this.layout.minimized.includes(this.fullscreen)) this.toggleFullscreen(this.fullscreen);
     this.save();
     this.render();
   }
