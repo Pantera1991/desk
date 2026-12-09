@@ -266,7 +266,8 @@ fn nested_repos(work_tree: &Path) -> Option<Vec<String>> {
             }
             // A folder or a file (a worktree's or a submodule's link to its git folder).
             if std::fs::symlink_metadata(dir.join(".git")).is_ok() {
-                let rel = dir.strip_prefix(work_tree).unwrap_or(&dir).to_string_lossy().into_owned();
+                // With `/` as git writes paths, on Windows too.
+                let rel = dir.strip_prefix(work_tree).unwrap_or(&dir).to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
                 found.push(format!("{}/", rel.trim_end_matches('/')));
                 continue;
             }
