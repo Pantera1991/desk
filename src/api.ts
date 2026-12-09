@@ -486,6 +486,8 @@ export interface SessionState {
   background: number;
   /** The first of what was left running, named ("shell · gh run watch"), and how many more. */
   running: string | null;
+  /** What was left running, one name a task: to tell which of it the next turn still leaves. */
+  tasks: string[];
   /** The Claude Code conversation in the tile. */
   sessionId: string | null;
   /** What was typed (`UserPromptSubmit` only). */

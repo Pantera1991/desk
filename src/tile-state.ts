@@ -2,12 +2,14 @@
 // about. The hooks only tell the last event (hooks.rs), so what must outlive an
 // event is kept here: when the state began, and that a session finished while
 // nobody was looking ("done" until its tile is looked at). A turn that ends
-// is the user's to answer whatever Claude left running (a shell, an agent):
-// that is a mark beside the state, not a state.
+// with something Claude started still running (a shell, an agent) is not
+// over: Claude comes back with the result, so the session is working. A task
+// the user's next turn leaves running too is not waited for (a dev server):
+// that session is "background" once its answer was looked at.
 
 import type { HookState, SessionState } from "./api";
 
-export type TileState = Exclude<HookState, "exited"> | "done" | "shell" | "starting";
+export type TileState = Exclude<HookState, "exited"> | "background" | "done" | "shell" | "starting";
 
 export interface Shown {
   state: TileState;
@@ -20,6 +22,10 @@ export interface Shown {
   /** How much the last turn left running in the background, and the first of it named. */
   background: number;
   running: string | null;
+  /** What the last turn's end left running, by task, and which of it a turn of
+   *  the user's has already ended on: that only stands by. */
+  tasks: string[];
+  standing: string[];
 }
 
 /** What the tile shows after hook event `s`. `seen`: the user is looking at
@@ -28,15 +34,30 @@ export function advance(prev: Shown | undefined, s: SessionState, seen: boolean)
   const changed = prev?.hook !== s.state;
   const since = prev && !changed ? prev.since : s.ts;
   const detail = s.detail ?? null;
+  const tasks = prev?.tasks ?? [];
+  const standing = prev?.standing ?? [];
   switch (s.state) {
     case "exited":
-      return { state: "shell", hook: s.state, since, detail: null, background: 0, running: null };
-    case "working":
-      // A prompt typed while working says nothing about the tool at work.
-      // What was left running is not told again until the turn ends.
-      return { state: "working", hook: s.state, since, detail: detail ?? (changed ? null : (prev?.detail ?? null)), background: 0, running: null };
+      return { state: "shell", hook: s.state, since, detail: null, background: 0, running: null, tasks: [], standing: [] };
+    case "working": {
+      const prompt = s.event === "UserPromptSubmit";
+      return {
+        state: "working",
+        hook: s.state,
+        // Woken by what it left running, the session has been at work all along.
+        since: prev?.state === "working" && !prompt ? prev.since : since,
+        // A prompt typed while working says nothing about the tool at work.
+        detail: detail ?? (changed ? null : (prev?.detail ?? null)),
+        // What was left running is not told again until the turn ends.
+        background: 0,
+        running: null,
+        tasks,
+        // What still ran when the user went on is not what this turn waits for.
+        standing: prompt ? [...new Set([...standing, ...tasks])] : standing,
+      };
+    }
     case "waiting":
-      return { state: "waiting", hook: s.state, since, detail: detail ?? s.message ?? (changed ? null : (prev?.detail ?? null)), background: 0, running: null };
+      return { state: "waiting", hook: s.state, since, detail: detail ?? s.message ?? (changed ? null : (prev?.detail ?? null)), background: 0, running: null, tasks, standing };
     case "idle": {
       const stop = s.event === "Stop";
       // Woken by what ran in the background, Claude may answer without a tool:
@@ -44,27 +65,25 @@ export function advance(prev: Shown | undefined, s: SessionState, seen: boolean)
       const woken = stop && !!prev && prev.background > 0;
       // Claude Code's "still idle" a minute later changes nothing.
       if (prev && !changed && !woken) return prev;
+      const left = stop ? s.tasks : [];
+      const still = standing.filter((id) => left.includes(id));
+      const rest = { hook: s.state, detail: stop ? detail : null, background: stop ? s.background : 0, running: stop && s.background > 0 ? (s.running ?? null) : null, tasks: left, standing: still };
+      // Claude comes back with what this turn started: the answer is not the last word.
+      if (stop && s.background > still.length) return { state: "working", since: prev?.state === "working" ? prev.since : s.ts, ...rest };
       const finished = stop && (woken || prev?.hook === "working" || prev?.hook === "waiting");
-      return {
-        state: finished && !seen ? "done" : "idle",
-        hook: s.state,
-        since: woken ? s.ts : since,
-        detail: stop ? detail : null,
-        background: stop ? s.background : 0,
-        running: stop && s.background > 0 ? (s.running ?? null) : null,
-      };
+      return { state: finished && !seen ? "done" : rest.background > 0 ? "background" : "idle", since: woken ? s.ts : since, ...rest };
     }
   }
 }
 
 /** The tile was looked at: what it finished is no longer news. */
 export function see(shown: Shown): Shown {
-  return shown.state === "done" ? { ...shown, state: "idle" } : shown;
+  return shown.state === "done" ? { ...shown, state: shown.background > 0 ? "background" : "idle" } : shown;
 }
 
 /** The most pressing state of several sessions: one tab for a whole project. */
 export function pressing<T extends { state: TileState }>(tiles: T[]): T | undefined {
-  const order: TileState[] = ["waiting", "done", "working"];
+  const order: TileState[] = ["waiting", "done", "working", "background"];
   for (const state of order) {
     const found = tiles.find((t) => t.state === state);
     if (found) return found;

@@ -2579,7 +2579,7 @@ export class App {
     this.footer.innerHTML =
       `<span class="here" hidden></span><span class="hints">${hints()
         .map(([k, label]) => `<span><kbd>${k}</kbd> ${escapeHtml(label)}</span>`)
-        .join("")}</span><span class="counts"><b>${this.tiles.size}</b> sessions · <span class="c-working">${count("working")} working</span> · <span class="c-waiting">${waiting} waiting</span>${count("done") ? ` · <span class="c-done">${count("done")} done</span>` : ""} · ${count("idle")} idle</span><span class="notice-slot" data-notices-slot>${bellHtml(notices.state())}</span>${this.pinHtml()}`;
+        .join("")}</span><span class="counts"><b>${this.tiles.size}</b> sessions · <span class="c-working">${count("working")} working</span> · <span class="c-waiting">${waiting} waiting</span>${count("done") ? ` · <span class="c-done">${count("done")} done</span>` : ""}${count("background") ? ` · <span class="c-background">${count("background")} background</span>` : ""} · ${count("idle")} idle</span><span class="notice-slot" data-notices-slot>${bellHtml(notices.state())}</span>${this.pinHtml()}`;
     this.renderHere();
     this.usagePopover.refresh();
     // The bar was drawn anew: the panel finds its chip again (or closes).

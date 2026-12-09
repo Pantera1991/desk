@@ -68,6 +68,9 @@ pub struct SessionState {
     pub background: usize,
     /// The first of them, named: "shell · gh run watch", and how many more.
     pub running: Option<String>,
+    /// Each of them by a name of its own, so the page can tell a task the next turn's end
+    /// still lists from one started since.
+    pub tasks: Vec<String>,
     /// The Claude Code conversation in the tile (⌘S shows it as open).
     pub session_id: Option<String>,
     /// What was typed (`UserPromptSubmit` only), for a name suggestion (tile_name.rs).
@@ -106,6 +109,7 @@ pub fn parse_state(slug: &str, text: &str) -> Option<SessionState> {
         detail: detail(&event, &r.payload),
         background: if event == "Stop" { background_tasks(&r.payload).len() } else { 0 },
         running: if event == "Stop" { running(&background_tasks(&r.payload)) } else { None },
+        tasks: if event == "Stop" { background_tasks(&r.payload).into_iter().map(task_name).collect() } else { Vec::new() },
         session_id: field("session_id"),
         prompt: (event == "UserPromptSubmit")
             .then(|| field("prompt"))
@@ -140,6 +144,15 @@ fn works(task: &serde_json::Value) -> bool {
 fn background_tasks(payload: &serde_json::Value) -> Vec<&serde_json::Value> {
     let all = payload.get("background_tasks").and_then(|v| v.as_array());
     all.map_or_else(Vec::new, |tasks| tasks.iter().filter(|t| works(t)).collect())
+}
+
+/// What tells one task from another over the turns it runs: its id, else what it is.
+fn task_name(task: &serde_json::Value) -> String {
+    let text = |k: &str| task.get(k).and_then(|v| v.as_str()).filter(|v| !v.is_empty());
+    match text("id") {
+        Some(id) => id.to_string(),
+        None => [text("type"), text("command").or_else(|| text("description"))].into_iter().flatten().collect::<Vec<_>>().join(" "),
+    }
 }
 
 /// What is left running, by its first task: "shell · gh run watch", and how many more.
@@ -365,6 +378,9 @@ mod tests {
         let two = r#"{"event":"Stop","ts":1,"payload":{"background_tasks":[{"type":"subagent","description":"Review the diff"},{"type":"shell","command":"sleep 9"}]}}"#;
         assert_eq!(detail(two).as_deref(), Some("subagent · Review the diff +1"));
         // A task that says only its kind is named by it.
+        let names = |text: &str| parse_state("p-1", text).unwrap().tasks;
+        assert_eq!(names(one), ["t1"]);
+        assert_eq!(names(two), ["subagent Review the diff", "shell sleep 9"]);
         let bare = r#"{"event":"Stop","ts":1,"payload":{"last_assistant_message":"Deploy ruszył","background_tasks":[{"id":"t1","type":"workflow"}]}}"#;
         assert_eq!(detail(bare).as_deref(), Some("workflow"));
         // Only the end of a turn says what it leaves behind.
