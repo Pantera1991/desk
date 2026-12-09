@@ -34,7 +34,7 @@ import * as L from "./lanes";
 import { label, mark, sizable, splitLine, watchDrag, type Box } from "./drag";
 import { Palette } from "./palette";
 import { pickColor, PROJECT_COLORS, projectColor } from "./projects";
-import { checkProgress, checkText, removalProgress, removalText, RemovalQueue, WorktreeStore, type CheckStep } from "./worktrees";
+import { checkProgress, checkText, confirmRemoval, removalProgress, removalText, RemovalQueue, WorktreeStore, type CheckStep, type RemoveItem } from "./worktrees";
 import { ProjectOpens } from "./project-opens";
 import { ProjectSizes } from "./project-size";
 
@@ -133,7 +133,7 @@ export class App {
   private removalCard: ProgressCard | null = null;
   /** Worktrees are removed in the background, so ⌘P stays usable while git deletes gigabytes. */
   private removals = new RemovalQueue({
-    remove: (path, expectMerged) => api.worktreeRemove(path, expectMerged),
+    remove: (path, expectMerged, changes, shown) => api.worktreeRemove(path, expectMerged, changes, shown),
     removed: (path) => {
       this.forgetProject(path);
       this.worktrees.forget(path);
@@ -149,7 +149,12 @@ export class App {
       this.removalCard = null;
       void this.palette.reload();
     },
-    toast: (message, error) => toast(message, { kind: error ? "error" : "ok", topic: "projects" }),
+    toast: (message, error, retry) =>
+      toast(message, {
+        kind: error ? "error" : "ok",
+        topic: "projects",
+        action: retry ? { label: t("palette.wtShowChanges"), run: () => void this.askToRemoveAgain(retry) } : undefined,
+      }),
   });
   private active: string | null = null;
   private opening = new Map<string, Promise<void>>();
@@ -383,7 +388,7 @@ export class App {
       chat: (agent) => void this.openChat(agent),
       worktrees: this.worktrees,
       sizes: this.projectSizes,
-      isBusy: (path) => [...this.tiles.keys(), ...this.running].some((key) => parseKey(key).path === path),
+      isBusy: (path) => this.inUse(path),
       removals: this.removals,
       opens: new ProjectOpens(localStorage),
     });
@@ -2409,6 +2414,18 @@ export class App {
         const now = this.checkStep;
         if (now) this.checkCard = progressToast(checkText(now), checkProgress(now));
       }, CHECK_CARD_MS);
+  }
+
+  /** A tile or a desk session works in this folder. */
+  private inUse(path: string): boolean {
+    return [...this.tiles.keys(), ...this.running].some((key) => parseKey(key).path === path);
+  }
+
+  /** "Pokaż zmiany" on a worktree refused for its changes: the question ⌘⌫ asks in the palette. */
+  private async askToRemoveAgain(item: RemoveItem): Promise<void> {
+    if (this.removals.has(item.path)) return;
+    if (this.inUse(item.path)) return toast(t("palette.wtBusy"), { kind: "warn" });
+    await confirmRemoval({ store: this.worktrees, removals: this.removals, ask: choiceBox }, [item], "", "one");
   }
 
   private forgetProject(path: string): void {

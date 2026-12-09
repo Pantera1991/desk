@@ -1,5 +1,6 @@
 //! What a linked git worktree holds (branch, changes, merged or not) and its
-//! removal: `git worktree remove`, never with `--force`.
+//! removal: `git worktree remove`, with `--force` only when the user chose to
+//! drop the changes; otherwise they are refused or put in `git stash` first.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -14,6 +15,12 @@ const READ: Duration = Duration::from_secs(3);
 /// half a folder behind, so the limit only stops a git that hangs for good.
 const REMOVE_LIMIT: Duration = Duration::from_secs(30 * 60);
 
+/// How many changed paths a state names; `dirty` counts them all.
+pub const CHANGES_KEPT: usize = 10;
+
+/// How long the look for repositories among the untracked folders may take.
+const NESTED_LIMIT: Duration = Duration::from_secs(60);
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeState {
@@ -23,6 +30,12 @@ pub struct WorktreeState {
     pub detached: bool,
     /// Changed or untracked paths; ignored ones are not counted.
     pub dirty: usize,
+    /// The first [`CHANGES_KEPT`] of them as `git status --porcelain` names
+    /// them ("M src/a.ts", "?? notes.md").
+    pub changes: Vec<String>,
+    /// Stands for all of them: a removal that drops the changes checks they
+    /// are still the ones the dialog showed.
+    pub changes_id: String,
     /// Every commit of HEAD is in a base branch, as it is or as the same change
     /// under another commit.
     pub merged: bool,
@@ -77,16 +90,27 @@ pub fn state(work_tree: &Path) -> Option<WorktreeState> {
     let detached = !head.trim_start().starts_with("ref:");
     let branch = crate::git::branch(work_tree);
 
-    let status = read(work_tree, &["status", "--porcelain", "--ignored"])?;
+    // Untracked files counted even where status.showUntrackedFiles=no hides them:
+    // `git worktree remove` would delete them without a word.
+    let status = read(work_tree, &["status", "--porcelain", "--ignored", "--untracked-files=normal"])?;
     let mut dirty = 0;
+    let mut changes = Vec::new();
+    let mut every = std::hash::DefaultHasher::new();
     let mut ignored = Vec::new();
     for line in status.lines().filter(|l| !l.trim().is_empty()) {
         match line.strip_prefix("!! ") {
             // As git names it: a whole ignored folder is one entry ("src-tauri/target/").
             Some(path) => ignored.push(path.trim_matches('"').to_string()),
-            None => dirty += 1,
+            None => {
+                dirty += 1;
+                std::hash::Hash::hash(line, &mut every);
+                if changes.len() < CHANGES_KEPT {
+                    changes.push(line.trim_start().to_string());
+                }
+            }
         }
     }
+    let changes_id = format!("{:016x}", std::hash::Hasher::finish(&every));
     ignored.sort();
     ignored.dedup();
 
@@ -141,6 +165,8 @@ pub fn state(work_tree: &Path) -> Option<WorktreeState> {
         branch,
         detached,
         dirty,
+        changes,
+        changes_id,
         merged,
         contained,
         ahead,
@@ -166,12 +192,80 @@ pub fn states(paths: &[PathBuf]) -> Vec<Option<WorktreeState>> {
     out.into_inner().unwrap()
 }
 
-/// Removes a linked worktree with `git worktree remove`, never forced: git
-/// refuses while it has changed or untracked files.
+/// What a removal does with changed or untracked files.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Changes {
+    /// Nothing is removed while there are any.
+    Refuse,
+    /// `git stash push --include-untracked` first: they stay in the stash of
+    /// the main repository (`refs/stash` is shared by its worktrees).
+    Stash,
+    /// `git worktree remove --force`: they are gone.
+    Discard,
+}
+
+/// Why a worktree was not removed.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoveFailure {
+    pub message: String,
+    /// Set when the changes stood in the way: the state read just now, for the
+    /// page to ask what to do with them.
+    pub changed: Option<Box<WorktreeState>>,
+    /// The changes went to the stash before the removal failed: they are no
+    /// longer in the folder.
+    pub stashed: bool,
+}
+
+impl From<String> for RemoveFailure {
+    fn from(message: String) -> Self {
+        Self { message, changed: None, stashed: false }
+    }
+}
+
+fn refused_for_changes(state: WorktreeState) -> RemoveFailure {
+    let name = Path::new(&state.path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let what = tr!("ma niezapisane zmiany", "has uncommitted changes");
+    RemoveFailure { message: format!("Worktree {name} {what}: {}", state.dirty), changed: Some(Box::new(state)), stashed: false }
+}
+
+/// Repositories among the untracked folders of a worktree ("inner/",
+/// ".claude/worktrees/agent/"): a stash skips them and `--force` deletes them
+/// with commits that may be nowhere else. None when the look ran past its limit.
+fn nested_repos(work_tree: &Path) -> Option<Vec<String>> {
+    let status = read(work_tree, &["status", "--porcelain", "--untracked-files=normal"])?;
+    let deadline = std::time::Instant::now() + NESTED_LIMIT;
+    let mut found = Vec::new();
+    for top in status.lines().filter_map(|l| l.strip_prefix("?? ")).map(|p| p.trim_matches('"')).filter(|p| p.ends_with('/')) {
+        let mut dirs = vec![work_tree.join(top)];
+        while let Some(dir) = dirs.pop() {
+            if std::time::Instant::now() > deadline {
+                return None;
+            }
+            // A folder or a file (a worktree's or a submodule's link to its git folder).
+            if std::fs::symlink_metadata(dir.join(".git")).is_ok() {
+                let rel = dir.strip_prefix(work_tree).unwrap_or(&dir).to_string_lossy().into_owned();
+                found.push(format!("{}/", rel.trim_end_matches('/')));
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            // DirEntry::file_type does not follow a link.
+            dirs.extend(entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()));
+        }
+    }
+    found.sort();
+    Some(found)
+}
+
+/// Removes a linked worktree with `git worktree remove`. `changes` says what
+/// happens to changed or untracked files; ignored ones go with the folder.
 /// `expect_merged`: the user was told it is merged. When it no longer is,
 /// nothing is removed; when it is and HEAD itself is in a base branch, its
 /// local branch goes along, unless that is one of [`PROTECTED`].
-pub fn remove(work_tree: &Path, expect_merged: bool) -> Result<(), String> {
+/// `shown`: the `changes_id` of the state the user saw; changes are dropped
+/// only while they are still those. Ok(true): the changes were put in the stash first.
+pub fn remove(work_tree: &Path, expect_merged: bool, changes: Changes, shown: Option<&str>) -> Result<bool, RemoveFailure> {
     let main = crate::git::main_repo_of(work_tree).ok_or_else(|| tr!("to nie jest worktree", "not a worktree").to_string())?;
     let unreadable = || tr!("nie udało się odczytać stanu worktree", "could not read the worktree's state").to_string();
     // The commit the checks below are about; read first, so a commit made
@@ -183,7 +277,8 @@ pub fn remove(work_tree: &Path, expect_merged: bool) -> Result<(), String> {
             "stan się zmienił: worktree nie jest już scalony",
             "the state changed: the worktree is no longer merged"
         )
-        .to_string());
+        .to_string()
+        .into());
     }
     // Commits of a detached HEAD have no branch to stay on: they must be on some ref.
     if state.detached && !state.contained {
@@ -193,21 +288,80 @@ pub fn remove(work_tree: &Path, expect_merged: bool) -> Result<(), String> {
                 "commity tego worktree nie są na żadnej gałęzi; utwórz gałąź albo usuń go w terminalu",
                 "this worktree's commits are on no branch; create a branch or remove it in a terminal"
             )
-            .to_string());
+            .to_string()
+            .into());
         }
     }
     let path = work_tree.to_str().ok_or_else(|| tr!("to nie jest worktree", "not a worktree").to_string())?;
-    match git(&main, &["worktree", "remove", "--", path], REMOVE_LIMIT) {
-        Some((0, _, _)) => {}
-        Some((_, _, err)) => return Err(err.trim().to_string()),
-        None => return Err(tr!("git nie odpowiada", "git did not answer").to_string()),
+    // git refuses a locked worktree only after a stash has taken its changes: say it first.
+    if crate::git::git_dir(work_tree).is_some_and(|dir| dir.join("locked").exists()) {
+        return Err(tr!(
+            "worktree jest zablokowany (git worktree lock); odblokuj go albo usuń w terminalu",
+            "the worktree is locked (git worktree lock); unlock it or remove it in a terminal"
+        )
+        .to_string()
+        .into());
+    }
+    if state.dirty > 0 && changes != Changes::Refuse {
+        // What neither a stash keeps nor `--force` should take: the clones of
+        // submodules (in this worktree's own git folder) and repositories inside.
+        if crate::git::git_dir(work_tree).is_some_and(|dir| dir.join("modules").exists()) {
+            return Err(tr!(
+                "worktree ma submoduły, a ich commity mogą być tylko tutaj; usuń go w terminalu",
+                "the worktree has submodules whose commits may be only here; remove it in a terminal"
+            )
+            .to_string()
+            .into());
+        }
+        let nested = nested_repos(work_tree).ok_or_else(unreadable)?;
+        if !nested.is_empty() {
+            let what = tr!("w worktree są osobne repozytoria; przenieś je albo usuń w terminalu", "the worktree holds repositories of its own; move or remove them in a terminal");
+            return Err(format!("{what}: {}", nested.join(", ")).into());
+        }
+    }
+    let mut stashed = false;
+    if state.dirty > 0 {
+        match changes {
+            Changes::Refuse => return Err(refused_for_changes(state)),
+            Changes::Stash => {
+                let name = work_tree.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let at = state.branch.as_deref().unwrap_or("HEAD");
+                let message = format!("desk: worktree {name} ({at})");
+                match git(work_tree, &["stash", "push", "--include-untracked", "-m", &message], REMOVE_LIMIT) {
+                    Some((0, _, _)) => stashed = true,
+                    Some((_, out, err)) => {
+                        // "a.txt: needs merge" comes on stdout, "could not write index" on stderr.
+                        let why: Vec<&str> = [out.trim(), err.trim()].into_iter().filter(|s| !s.is_empty()).collect();
+                        return Err(format!("{}: {}", tr!("nie udało się odłożyć zmian", "could not stash the changes"), why.join("; ")).into());
+                    }
+                    None => return Err(tr!("git nie odpowiada", "git did not answer").to_string().into()),
+                }
+            }
+            // Only what the dialog listed: a change made since, nobody agreed to lose.
+            Changes::Discard if shown != Some(state.changes_id.as_str()) => return Err(refused_for_changes(state)),
+            Changes::Discard => {}
+        }
+    }
+    let force = changes == Changes::Discard && state.dirty > 0;
+    let args: &[&str] = if force { &["worktree", "remove", "--force", "--", path] } else { &["worktree", "remove", "--", path] };
+    let failed = match git(&main, args, REMOVE_LIMIT) {
+        Some((0, _, _)) => None,
+        // A change made after the check above: the state says which, not git's message.
+        Some((_, _, err)) => Some(match self::state(work_tree).filter(|s| s.dirty > 0 && !force) {
+            Some(now) => refused_for_changes(now),
+            None => RemoveFailure::from(err.trim().to_string()),
+        }),
+        None => Some(RemoveFailure::from(tr!("git nie odpowiada", "git did not answer").to_string())),
+    };
+    if let Some(failure) = failed {
+        return Err(RemoveFailure { stashed, ..failure });
     }
     // The worktree is gone. Its branch follows only when the user was told so
     // (`expect_merged`) and every commit of it is in a base branch as it is.
     if let Some(branch) = state.branch.as_deref().filter(|b| expect_merged && state.contained && !state.detached && !PROTECTED.contains(b)) {
         delete_branch_at(&main, branch, &sha);
     }
-    Ok(())
+    Ok(stashed)
 }
 
 /// Deletes the local branch only while it still points at `sha`, the commit
@@ -455,7 +609,7 @@ mod tests {
     fn removes_merged_worktree_and_its_branch() {
         let (_tmp, main) = repo();
         let wt = merged_wt(&main, "wt");
-        assert_eq!(remove(&wt, true), Ok(()));
+        assert_eq!(remove(&wt, true, Changes::Refuse, None), Ok(false));
         assert!(!wt.exists());
         assert!(!has_branch(&main, "feat/x"));
     }
@@ -465,7 +619,7 @@ mod tests {
         let (_tmp, main) = repo();
         let wt = add_wt(&main, "wt", "feat/x");
         commit(&wt, "b.txt", "b\n");
-        assert_eq!(remove(&wt, false), Ok(()));
+        assert_eq!(remove(&wt, false, Changes::Refuse, None), Ok(false));
         assert!(!wt.exists());
         assert!(has_branch(&main, "feat/x"));
     }
@@ -475,7 +629,7 @@ mod tests {
         let (_tmp, main) = repo();
         let wt = add_wt(&main, "wt", "feat/x");
         commit(&wt, "b.txt", "b\n");
-        assert!(remove(&wt, true).is_err());
+        assert!(remove(&wt, true, Changes::Refuse, None).is_err());
         assert!(wt.exists());
         assert!(has_branch(&main, "feat/x"));
     }
@@ -485,13 +639,204 @@ mod tests {
         let (_tmp, main) = repo();
         let wt = merged_wt(&main, "wt");
         fs::write(wt.join("new.txt"), "x").unwrap();
-        assert!(remove(&wt, true).is_err());
+        let refused = remove(&wt, true, Changes::Refuse, None).unwrap_err();
+        // The fresh state comes along, so the page can ask what to do with the changes.
+        let changed = refused.changed.expect("the state of a worktree refused for its changes");
+        assert_eq!((changed.dirty, changed.changes), (1, vec!["?? new.txt".to_string()]));
         assert!(wt.join("new.txt").exists());
         fs::remove_file(wt.join("new.txt")).unwrap();
         fs::write(wt.join("a.txt"), "changed\n").unwrap();
-        assert!(remove(&wt, true).is_err());
+        assert!(remove(&wt, true, Changes::Refuse, None).unwrap_err().changed.is_some());
         assert_eq!(fs::read_to_string(wt.join("a.txt")).unwrap(), "changed\n");
         assert!(has_branch(&main, "feat/x"));
+    }
+
+    #[test]
+    fn state_lists_the_first_changes() {
+        let (_tmp, main) = repo();
+        let wt = add_wt(&main, "wt", "feat/x");
+        fs::write(wt.join("a.txt"), "changed\n").unwrap();
+        for i in 0..12 {
+            fs::write(wt.join(format!("n{i:02}.txt")), "x").unwrap();
+        }
+        let s = state(&wt).unwrap();
+        assert_eq!(s.dirty, 13);
+        assert_eq!(s.changes.len(), CHANGES_KEPT);
+        assert_eq!(s.changes[0], "M a.txt");
+        assert_eq!(s.changes[1], "?? n00.txt");
+    }
+
+    fn stashes(main: &Path) -> String {
+        git(main, &["stash", "list", "--format=%gs"])
+    }
+
+    #[test]
+    fn stash_keeps_the_changes_in_the_main_repo() {
+        let (_tmp, main) = repo();
+        let wt = merged_wt(&main, "wt");
+        fs::write(wt.join("a.txt"), "changed\n").unwrap();
+        fs::write(wt.join("new.txt"), "x").unwrap();
+        assert_eq!(remove(&wt, true, Changes::Stash, None), Ok(true));
+        assert!(!wt.exists());
+        // Merged: the branch goes as before; the stash holds its commit.
+        assert!(!has_branch(&main, "feat/x"));
+        assert!(stashes(&main).contains("desk: worktree wt (feat/x)"), "{}", stashes(&main));
+        assert_eq!(git(&main, &["show", "stash@{0}:a.txt"]), "changed\n");
+        // Untracked files are in the stash's third parent.
+        assert_eq!(git(&main, &["show", "stash@{0}^3:new.txt"]), "x");
+    }
+
+    #[test]
+    fn discard_removes_the_changes() {
+        let (_tmp, main) = repo();
+        let wt = add_wt(&main, "wt", "feat/x");
+        fs::write(wt.join("a.txt"), "changed\n").unwrap();
+        fs::write(wt.join("new.txt"), "x").unwrap();
+        let shown = state(&wt).unwrap().changes_id;
+        assert_eq!(remove(&wt, false, Changes::Discard, Some(&shown)), Ok(false));
+        assert!(!wt.exists());
+        assert!(has_branch(&main, "feat/x"));
+        assert_eq!(stashes(&main), "");
+    }
+
+    #[test]
+    fn discard_drops_only_the_changes_that_were_shown() {
+        let (_tmp, main) = repo();
+        let wt = add_wt(&main, "wt", "feat/x");
+        fs::write(wt.join("seen.txt"), "x").unwrap();
+        let shown = state(&wt).unwrap().changes_id;
+        // Written after the dialog listed the changes: nobody agreed to lose it.
+        fs::write(wt.join("later.txt"), "y").unwrap();
+        let refused = remove(&wt, false, Changes::Discard, Some(&shown)).unwrap_err();
+        assert_eq!(refused.changed.map(|s| s.dirty), Some(2));
+        assert!(wt.join("later.txt").exists());
+        // Without what was shown nothing is dropped either.
+        assert!(remove(&wt, false, Changes::Discard, None).unwrap_err().changed.is_some());
+        assert!(wt.join("seen.txt").exists());
+    }
+
+    #[test]
+    fn untracked_files_count_where_status_hides_them() {
+        let (_tmp, main) = repo();
+        git(&main, &["config", "status.showUntrackedFiles", "no"]);
+        let wt = merged_wt(&main, "wt");
+        fs::write(wt.join("notes.md"), "x").unwrap();
+        assert_eq!(state(&wt).unwrap().changes, vec!["?? notes.md".to_string()]);
+        assert!(remove(&wt, true, Changes::Refuse, None).unwrap_err().changed.is_some());
+        assert!(wt.join("notes.md").exists());
+    }
+
+    #[test]
+    fn a_locked_worktree_is_refused_before_anything_is_stashed() {
+        let (_tmp, main) = repo();
+        let wt = add_wt(&main, "wt", "feat/x");
+        git(&main, &["worktree", "lock", wt.to_str().unwrap()]);
+        fs::write(wt.join("a.txt"), "changed\n").unwrap();
+        let shown = state(&wt).unwrap().changes_id;
+        for (changes, seen) in [(Changes::Stash, None), (Changes::Discard, Some(shown.as_str()))] {
+            let failed = remove(&wt, false, changes, seen).unwrap_err();
+            assert!(failed.message.contains("git worktree lock"), "{}", failed.message);
+            assert!(failed.changed.is_none() && !failed.stashed);
+        }
+        assert_eq!(fs::read_to_string(wt.join("a.txt")).unwrap(), "changed\n");
+        assert_eq!(stashes(&main), "");
+    }
+
+    /// A repository with a commit of its own at `dir`, inside a worktree's untracked files.
+    fn nested_repo(dir: &Path) {
+        fs::create_dir_all(dir).unwrap();
+        git(dir, &["init", "-q"]);
+        commit(dir, "only-here.txt", "x\n");
+    }
+
+    #[test]
+    fn a_repository_inside_is_neither_stashed_nor_dropped() {
+        let (_tmp, main) = repo();
+        let wt = add_wt(&main, "wt", "feat/x");
+        nested_repo(&wt.join(".claude/worktrees/agent"));
+        fs::write(wt.join("a.txt"), "changed\n").unwrap();
+        let shown = state(&wt).unwrap().changes_id;
+        for (changes, seen) in [(Changes::Stash, None), (Changes::Discard, Some(shown.as_str()))] {
+            let failed = remove(&wt, false, changes, seen).unwrap_err();
+            assert!(failed.message.contains(".claude/worktrees/agent/"), "{}", failed.message);
+            assert!(failed.changed.is_none());
+        }
+        assert!(wt.join(".claude/worktrees/agent/only-here.txt").exists());
+        assert_eq!(fs::read_to_string(wt.join("a.txt")).unwrap(), "changed\n");
+        assert_eq!(stashes(&main), "");
+    }
+
+    #[test]
+    fn submodules_are_neither_stashed_nor_dropped() {
+        let (tmp, main) = repo();
+        let lib = tmp.path().join("lib");
+        nested_repo(&lib);
+        let wt = add_wt(&main, "wt", "feat/x");
+        git(&wt, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", lib.to_str().unwrap(), "sub"]);
+        git(&wt, &["commit", "-q", "-m", "sub"]);
+        // A commit only the submodule's clone in this worktree has.
+        commit(&wt.join("sub"), "local.txt", "x\n");
+        fs::write(wt.join("a.txt"), "changed\n").unwrap();
+        let shown = state(&wt).unwrap().changes_id;
+        for (changes, seen) in [(Changes::Stash, None), (Changes::Discard, Some(shown.as_str()))] {
+            let failed = remove(&wt, false, changes, seen).unwrap_err();
+            assert!(failed.message.contains("submodu"), "{}", failed.message);
+        }
+        assert!(wt.join("sub/local.txt").exists());
+        assert_eq!(stashes(&main), "");
+    }
+
+    #[test]
+    fn a_stash_whose_removal_fails_says_the_changes_are_stashed() {
+        let (_tmp, main) = repo();
+        let wt = add_wt(&main, "wt", "feat/x");
+        fs::create_dir(wt.join("ro")).unwrap();
+        commit(&wt, "ro/f.txt", "f\n");
+        fs::write(wt.join("a.txt"), "changed\n").unwrap();
+        // git cannot empty a folder it may not write to.
+        let ro = wt.join("ro");
+        let mode = |m: u32| std::os::unix::fs::PermissionsExt::from_mode(m);
+        fs::set_permissions(&ro, mode(0o555)).unwrap();
+        if fs::write(ro.join("probe"), "").is_ok() {
+            // Root writes anyway: nothing to show here.
+            fs::set_permissions(&ro, mode(0o755)).unwrap();
+            return;
+        }
+        let failed = remove(&wt, false, Changes::Stash, None).unwrap_err();
+        fs::set_permissions(&ro, mode(0o755)).unwrap();
+        assert!(failed.stashed, "{}", failed.message);
+        assert_eq!(git(&main, &["show", "stash@{0}:a.txt"]), "changed\n");
+    }
+
+    #[test]
+    fn stash_of_a_clean_worktree_makes_none() {
+        let (_tmp, main) = repo();
+        let wt = merged_wt(&main, "wt");
+        assert_eq!(remove(&wt, true, Changes::Stash, None), Ok(false));
+        assert!(!wt.exists());
+        assert_eq!(stashes(&main), "");
+    }
+
+    #[test]
+    fn a_failed_stash_removes_nothing() {
+        let (_tmp, main) = repo();
+        let wt = add_wt(&main, "wt", "feat/x");
+        commit(&wt, "a.txt", "theirs\n");
+        git(&main, &["switch", "-q", "-c", "other"]);
+        commit(&main, "a.txt", "ours\n");
+        // A merge left half done: git cannot stash unmerged paths.
+        let merge = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&wt)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "other"])
+            .output()
+            .unwrap();
+        assert!(!merge.status.success());
+        let failed = remove(&wt, false, Changes::Stash, None).unwrap_err();
+        assert!(failed.changed.is_none(), "{}", failed.message);
+        assert!(failed.message.contains("needs merge"), "{}", failed.message);
+        assert!(wt.join("a.txt").exists());
+        assert_eq!(stashes(&main), "");
     }
 
     #[test]
@@ -500,15 +845,15 @@ mod tests {
         commit(&main, ".gitignore", ".env\n");
         let wt = merged_wt(&main, "wt");
         fs::write(wt.join(".env"), "x").unwrap();
-        assert_eq!(remove(&wt, true), Ok(()));
+        assert_eq!(remove(&wt, true, Changes::Refuse, None), Ok(false));
         assert!(!wt.exists());
     }
 
     #[test]
     fn refuses_main_repo_and_plain_folder() {
         let (tmp, main) = repo();
-        assert!(remove(&main, false).is_err());
-        assert!(remove(tmp.path(), false).is_err());
+        assert!(remove(&main, false, Changes::Refuse, None).is_err());
+        assert!(remove(tmp.path(), false, Changes::Refuse, None).is_err());
         assert!(main.join("a.txt").exists());
         assert!(tmp.path().exists());
     }
@@ -520,7 +865,7 @@ mod tests {
         commit(&wt, "b.txt", "b\n");
         git(&main, &["merge", "-q", "--no-ff", "-m", "merge", "develop"]);
         assert!(state(&wt).unwrap().merged);
-        assert_eq!(remove(&wt, true), Ok(()));
+        assert_eq!(remove(&wt, true, Changes::Refuse, None), Ok(false));
         assert!(!wt.exists());
         assert!(has_branch(&main, "develop"));
     }
@@ -530,7 +875,7 @@ mod tests {
         let (_tmp, main) = repo();
         let wt = merged_wt(&main, "wt zażółć");
         assert!(state(&wt).unwrap().merged);
-        assert_eq!(remove(&wt, true), Ok(()));
+        assert_eq!(remove(&wt, true, Changes::Refuse, None), Ok(false));
         assert!(!wt.exists());
     }
 
@@ -539,7 +884,7 @@ mod tests {
         let (_tmp, main) = repo();
         let wt = add_wt(&main, "wt", "feat/x");
         fs::remove_dir_all(&wt).unwrap();
-        assert!(remove(&wt, false).is_err());
+        assert!(remove(&wt, false, Changes::Refuse, None).is_err());
     }
 
     /// Another worktree whose folder is away (an unplugged disk) keeps its
@@ -550,7 +895,7 @@ mod tests {
         let a = add_wt(&main, "a", "feat/a");
         let b = add_wt(&main, "b", "feat/b");
         fs::remove_dir_all(&b).unwrap();
-        assert_eq!(remove(&a, false), Ok(()));
+        assert_eq!(remove(&a, false, Changes::Refuse, None), Ok(false));
         assert!(main.join(".git/worktrees/b/HEAD").exists());
         assert!(!main.join(".git/worktrees/a").exists());
     }
@@ -573,7 +918,7 @@ mod tests {
         let s = state(&wt).unwrap();
         assert!(!s.merged);
         assert!(!s.contained);
-        assert!(remove(&wt, true).is_err());
+        assert!(remove(&wt, true, Changes::Refuse, None).is_err());
         assert!(wt.join("only-here.txt").exists());
         assert!(has_branch(&main, "feat/x"));
     }
@@ -588,7 +933,7 @@ mod tests {
         let s = state(&wt).unwrap();
         assert!(s.merged);
         assert!(!s.contained);
-        assert_eq!(remove(&wt, true), Ok(()));
+        assert_eq!(remove(&wt, true, Changes::Refuse, None), Ok(false));
         assert!(!wt.exists());
         // Its own commits are in no base: only the folder goes.
         assert!(has_branch(&main, "feat/x"));
@@ -607,7 +952,7 @@ mod tests {
     fn branch_stays_when_the_page_did_not_expect_merged() {
         let (_tmp, main) = repo();
         let wt = merged_wt(&main, "wt");
-        assert_eq!(remove(&wt, false), Ok(()));
+        assert_eq!(remove(&wt, false, Changes::Refuse, None), Ok(false));
         assert!(!wt.exists());
         assert!(has_branch(&main, "feat/x"));
     }
@@ -622,7 +967,7 @@ mod tests {
         commit(&main, "c.txt", "c\n");
         git(&main, &["cherry-pick", sha.trim()]);
         assert!(state(&wt).unwrap().merged);
-        assert!(remove(&wt, true).is_err());
+        assert!(remove(&wt, true, Changes::Refuse, None).is_err());
         assert!(wt.exists());
     }
 
@@ -646,7 +991,7 @@ mod tests {
         let wt = main.parent().unwrap().join("wt");
         git(&main, &["worktree", "add", "-q", "--detach", wt.to_str().unwrap()]);
         commit(&wt, "b.txt", "b\n");
-        assert!(remove(&wt, false).is_err());
+        assert!(remove(&wt, false, Changes::Refuse, None).is_err());
         assert!(wt.join("b.txt").exists());
     }
 
@@ -657,7 +1002,7 @@ mod tests {
         commit(&one, "b.txt", "b\n");
         let two = main.parent().unwrap().join("two");
         git(&main, &["worktree", "add", "-q", "--detach", two.to_str().unwrap(), "feat/y"]);
-        assert_eq!(remove(&two, false), Ok(()));
+        assert_eq!(remove(&two, false, Changes::Refuse, None), Ok(false));
         assert!(!two.exists());
         assert!(has_branch(&main, "feat/y"));
     }

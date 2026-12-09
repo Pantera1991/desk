@@ -1,14 +1,16 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import type { WorktreeState } from "./api";
+import type { RemoveChanges, WorktreeState } from "./api";
 import { setLanguage, t } from "./i18n";
 import { formatSize } from "./upload-view";
-import { checkProgress, checkText, removalProgress, removalText, RemovalQueue, removeQuestion, SIZE_FRESH_MS, WorktreeStore, worktreeLabel, worktreeMeta, type CheckStep, type RemovalStep, type RemoveItem } from "./worktrees";
+import { checkProgress, checkText, confirmRemoval, removalProgress, removalText, RemovalQueue, removeQuestion, SIZE_FRESH_MS, WorktreeStore, worktreeLabel, worktreeMeta, type CheckStep, type RemovalStep, type RemoveItem, type RemoveKind } from "./worktrees";
 
 const st = (over: Partial<WorktreeState> = {}): WorktreeState => ({
   path: "/p/wt",
   branch: "feat/fan-steps",
   detached: false,
   dirty: 0,
+  changes: [],
+  changesId: "clean",
   merged: true,
   contained: true,
   ahead: 0,
@@ -20,9 +22,11 @@ const st = (over: Partial<WorktreeState> = {}): WorktreeState => ({
 const item = (name: string, state?: WorktreeState, sizeBytes?: number): RemoveItem => ({ path: `/${name}`, name, state, sizeBytes });
 
 /** `io` for a RemovalQueue that records what happened; `gate` holds each removal until released. */
-function io(failing: Record<string, string> = {}) {
+function io(failing: Record<string, unknown> = {}, stashing: string[] = []) {
   const calls: [string, boolean][] = [];
-  const toasts: { message: string; error: boolean }[] = [];
+  const modes: RemoveChanges[] = [];
+  const shown: (string | null)[] = [];
+  const toasts: { message: string; error: boolean; retry?: RemoveItem }[] = [];
   const steps: (RemovalStep | null)[] = [];
   const gone: string[] = [];
   const events: string[] = [];
@@ -32,6 +36,8 @@ function io(failing: Record<string, string> = {}) {
   const waiters: (() => void)[] = [];
   return {
     calls,
+    modes,
+    shown,
     toasts,
     steps,
     gone,
@@ -43,21 +49,24 @@ function io(failing: Record<string, string> = {}) {
       open = true;
       waiters.splice(0).forEach((f) => f());
     },
-    remove: async (path: string, expectMerged: boolean) => {
+    remove: async (path: string, expectMerged: boolean, changes: RemoveChanges, seen: string | null) => {
       calls.push([path, expectMerged]);
+      modes.push(changes);
+      shown.push(seen);
       events.push(`start ${path}`);
       peak = Math.max(peak, ++running);
       if (!open) await new Promise<void>((r) => waiters.push(r));
       await Promise.resolve();
       running--;
       if (failing[path]) throw failing[path];
+      return stashing.includes(path);
     },
     removed: (path: string) => {
       gone.push(path);
       events.push(`removed ${path}`);
     },
     progress: (step: RemovalStep | null) => void steps.push(step),
-    toast: (message: string, error: boolean) => void toasts.push({ message, error }),
+    toast: (message: string, error: boolean, retry?: RemoveItem) => void toasts.push(retry ? { message, error, retry } : { message, error }),
   };
 }
 
@@ -103,7 +112,7 @@ describe("worktrees", () => {
       { ...item("a", st(), 1024), of: "desk" },
       { ...item("b", st(), 1024), of: "shop" },
     ];
-    const q = removeQuestion(items, "", true);
+    const q = removeQuestion(items, "", "merged");
     expect(q.message).toBe(t("palette.wtRemoveListed", { n: 2, size: ` (${formatSize(2048)})` }));
     expect(q.details).toEqual(["desk: a", "shop: b"]);
   });
@@ -145,7 +154,7 @@ describe("worktrees", () => {
   });
 
   it("a group of one is still asked as a group", () => {
-    const q = removeQuestion([item("a", st())], "desk", true);
+    const q = removeQuestion([item("a", st())], "desk", "merged");
     expect(q.details).toEqual(["a"]);
   });
 
@@ -236,6 +245,180 @@ describe("worktrees", () => {
     await settle();
     expect(o.gone).toEqual([]);
     expect(o.toasts).toEqual([{ message: "fatal: contains modified or untracked files", error: true }]);
+  });
+
+  it("a worktree with changes is asked about them, stashing on Enter and dropping them on the other button", () => {
+    const changes = ["M src/proposal.tsx", "?? notes.md", "?? tmp/"];
+    const q = removeQuestion([item("ai", st({ merged: false, ahead: 2, dirty: 3, changes, ignored: [".env"] }))], "desk");
+    // In the red line right above the list, after the ignored files that go too.
+    expect(q.warning).toBe("Znikną też pliki ignorowane: .env\nMa niezapisane zmiany: 3.");
+    expect(q.message).not.toContain("niezapisane");
+    expect(q.details).toEqual(changes);
+    expect(q.okLabel).toBe("Odłóż zmiany i usuń");
+    expect(q.altLabel).toBe("Usuń razem ze zmianami");
+  });
+
+  it("names the first changes and counts the rest", () => {
+    const changes = Array.from({ length: 10 }, (_, i) => `?? n${i}.txt`);
+    const q = removeQuestion([item("ai", st({ dirty: 13, changes }))], "desk");
+    expect(q.details).toHaveLength(11);
+    expect(q.details?.[10]).toBe("… i jeszcze 3");
+  });
+
+  it("a clean worktree keeps the one plain button", () => {
+    const q = removeQuestion([item("ai", st())], "desk");
+    expect(q.okLabel).toBe("Usuń");
+    expect(q.altLabel).toBeUndefined();
+    expect(removeQuestion([item("a", st()), item("b", st())], "desk").altLabel).toBeUndefined();
+  });
+
+  /** confirmRemoval with a store whose backend answers `fresh` (rejects when null) and a dialog that answers `answer`. */
+  async function confirmWith(answer: "ok" | "alt" | null, fresh: WorktreeState | null, known: WorktreeState = st(), kind: RemoveKind = "one", stillAsking?: () => boolean) {
+    const asked: { message: string; okLabel: string; opts: { details?: string[]; altLabel?: string } }[] = [];
+    const store = new WorktreeStore({
+      states: async (paths) => {
+        if (!fresh) throw new Error("git did not answer");
+        return paths.map(() => fresh);
+      },
+      size: async () => null,
+    });
+    // What the palette knew before ⌘⌫, then what git says now.
+    store["states"].set("/ai", known);
+    const queued: RemoveItem[] = [];
+    const removals = { add: (items: RemoveItem[]) => void queued.push(...items) } as unknown as RemovalQueue;
+    const ask = async (message: string, okLabel: string, opts: { details?: string[]; altLabel?: string } = {}) => {
+      asked.push({ message, okLabel, opts });
+      return answer;
+    };
+    await confirmRemoval({ store, removals, ask, stillAsking }, [{ path: "/ai", name: "ai" }], "desk", kind);
+    return { asked, queued };
+  }
+
+  it("when git cannot be asked again, the question does not trust what the palette knew", async () => {
+    const { asked, queued } = await confirmWith("ok", null, st());
+    expect(asked[0].message).toContain("Nie udało się sprawdzić");
+    expect(asked[0].opts.altLabel).toBeUndefined();
+    expect(queued.map((i) => [i.state, i.changes])).toEqual([[undefined, "refuse"]]);
+  });
+
+  it("asks nothing when the palette closed while git was being asked", async () => {
+    const { asked, queued } = await confirmWith("ok", st({ dirty: 1, changes: ["?? x"] }), st(), "one", () => false);
+    expect(asked).toEqual([]);
+    expect(queued).toEqual([]);
+  });
+
+  it("a removal hands over the changes the dialog showed", async () => {
+    const o = io();
+    new RemovalQueue(o).add([{ ...item("a", st({ dirty: 1, changesId: "seen" })), changes: "discard" }, item("b")]);
+    await settle();
+    expect(o.shown).toEqual(["seen", null]);
+  });
+
+  it("a removal that failed after the stash says where the changes went", async () => {
+    const o = io({ "/a": { message: "fatal: Permission denied", changed: null, stashed: true } });
+    new RemovalQueue(o).add([{ ...item("a", st({ dirty: 1 })), changes: "stash" }]);
+    await settle();
+    expect(o.toasts).toEqual([{ message: "fatal: Permission denied. Zmiany są już odłożone w git stash projektu głównego", error: true }]);
+  });
+
+  it("refused for changes made after the stash: both said, and offered again", async () => {
+    const o = io({ "/a": { message: "x", changed: st({ dirty: 1 }), stashed: true } });
+    new RemovalQueue(o).add([{ ...item("a", st({ dirty: 2 })), changes: "stash" }]);
+    await settle();
+    expect(o.toasts[0].message).toBe("Nie usunięto worktree a: ma niezapisane zmiany (1). Zmiany są już odłożone w git stash projektu głównego");
+    expect(o.toasts[0].retry?.path).toBe("/a");
+  });
+
+  it("asks about the changes git sees now, not the ones the palette knew", async () => {
+    const { asked } = await confirmWith(null, st({ dirty: 1, changes: ["?? notes.md"] }));
+    expect(asked[0].opts.details).toEqual(["?? notes.md"]);
+    expect(asked[0].opts.altLabel).toBe("Usuń razem ze zmianami");
+  });
+
+  it("Enter on a worktree with changes stashes them, the other button drops them, Esc does nothing", async () => {
+    const dirty = st({ dirty: 1, changes: ["?? notes.md"] });
+    expect((await confirmWith("ok", dirty)).queued.map((i) => i.changes)).toEqual(["stash"]);
+    expect((await confirmWith("alt", dirty)).queued.map((i) => i.changes)).toEqual(["discard"]);
+    expect((await confirmWith(null, dirty)).queued).toEqual([]);
+  });
+
+  it("marked worktrees are asked about together, each with what it holds", () => {
+    const q = removeQuestion(
+      [item("a", st({ branch: "feat/one" }), 1024), item("b", st({ branch: "feat/two", merged: false, ahead: 2 }), 2048)],
+      "",
+      "marked",
+    );
+    expect(q.message).toBe("Usunąć zaznaczone worktree: 2 (3.0 KB)? Gałąź scalona w całości znika razem ze swoim worktree, pozostałe zostają.");
+    expect(q.details).toEqual(["a · feat/one · 1.0 KB", "b · feat/two · commity: 2 · 2.0 KB"]);
+    expect(q.okLabel).toBe("Usuń");
+    expect(q.altLabel).toBeUndefined();
+  });
+
+  it("marked worktrees with changes: how many, and what to do with them", () => {
+    const q = removeQuestion([item("a", st({ dirty: 2, ignored: [".env"] })), item("b", st()), item("c", st({ dirty: 1 }))], "", "marked");
+    expect(q.warning).toBe("Znikną też pliki ignorowane: .env\nZ niezapisanymi zmianami: 2.");
+    expect(q.okLabel).toBe("Odłóż zmiany i usuń");
+    expect(q.altLabel).toBe("Usuń razem ze zmianami");
+  });
+
+  it("marked worktrees are read anew before the question, and all get the choice", async () => {
+    const asked: string[][] = [];
+    const store = new WorktreeStore({ states: async (paths) => paths.map((path) => st({ path, dirty: path === "/b" ? 1 : 0 })), size: async () => null });
+    const queued: RemoveItem[] = [];
+    const removals = { add: (items: RemoveItem[]) => void queued.push(...items) };
+    const ask = async (_m: string, _ok: string, opts: { details?: string[] } = {}) => {
+      asked.push(opts.details ?? []);
+      return "alt" as const;
+    };
+    await confirmRemoval({ store, removals, ask }, [{ path: "/a", name: "a" }, { path: "/b", name: "b" }], "", "marked");
+    expect(asked[0][1]).toContain("zmiany: 1");
+    expect(queued.map((i) => [i.path, i.changes])).toEqual([["/a", "discard"], ["/b", "discard"]]);
+  });
+
+  it("a clean worktree is removed with the changes refused", async () => {
+    const { queued } = await confirmWith("ok", st());
+    expect(queued.map((i) => [i.path, i.changes])).toEqual([["/ai", "refuse"]]);
+  });
+
+  it("a group is asked from what the palette knows, its changes refused", async () => {
+    const { asked, queued } = await confirmWith("ok", st({ dirty: 1, changes: ["?? notes.md"] }), st(), "merged");
+    expect(asked[0].opts.altLabel).toBeUndefined();
+    expect(queued.map((i) => i.changes)).toEqual(["refuse"]);
+  });
+
+  it("the queue passes the choice on and says where stashed changes went", async () => {
+    const o = io({}, ["/a"]);
+    new RemovalQueue(o).add([{ ...item("a", st({ dirty: 2 })), changes: "stash" }]);
+    await settle();
+    expect(o.modes).toEqual(["stash"]);
+    expect(o.toasts).toEqual([{ message: "Usunięto worktree a. Jego zmiany są w git stash projektu głównego (git stash list)", error: false }]);
+  });
+
+  it("a worktree refused for its changes offers to ask again with the state git saw", async () => {
+    const now = st({ dirty: 3, changes: ["?? x"] });
+    const o = io({ "/a": { message: "Worktree a ma niezapisane zmiany: 3", changed: now, stashed: false } });
+    new RemovalQueue(o).add([item("a", st())]);
+    await settle();
+    expect(o.toasts).toHaveLength(1);
+    expect(o.toasts[0].message).toBe("Nie usunięto worktree a: ma niezapisane zmiany (3)");
+    expect(o.toasts[0].error).toBe(true);
+    expect(o.toasts[0].retry).toMatchObject({ path: "/a", name: "a", state: now });
+  });
+
+  it("in a run, one refused for its changes is named and offered again, the rest go", async () => {
+    const o = io({ "/a": { message: "Worktree a ma niezapisane zmiany: 1", changed: st({ dirty: 1 }), stashed: false } });
+    new RemovalQueue(o).add([item("a", st()), item("b", st())]);
+    await settle();
+    expect(o.gone).toEqual(["/b"]);
+    expect(o.toasts[0].message).toContain("a: ma niezapisane zmiany: 1");
+    expect(o.toasts[0].retry?.path).toBe("/a");
+  });
+
+  it("another failure offers nothing to retry", async () => {
+    const o = io({ "/a": { message: "stan się zmienił", changed: null, stashed: false } });
+    new RemovalQueue(o).add([item("a", st())]);
+    await settle();
+    expect(o.toasts).toEqual([{ message: "stan się zmienił", error: true }]);
   });
 
   it("the step text counts only when there is more than one", () => {

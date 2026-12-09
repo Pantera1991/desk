@@ -54,7 +54,7 @@ export interface ChoiceOptions {
   details?: string[];
   /** Replaces "Cancel" on the first button. */
   cancelLabel?: string;
-  /** A red line under the message. */
+  /** Red lines under the message, one per "\n". */
   warning?: string;
 }
 

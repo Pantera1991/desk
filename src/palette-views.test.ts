@@ -19,6 +19,8 @@ const st = (path: string, over: Partial<WorktreeState> = {}): WorktreeState => (
   branch: "feat/x",
   detached: false,
   dirty: 0,
+  changes: [],
+  changesId: "",
   merged: true,
   contained: true,
   ahead: 0,

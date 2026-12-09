@@ -1476,6 +1476,16 @@ html.dragging-card .tile .term {
   background: color-mix(in srgb, var(--accent) 15%, var(--panel));
 }
 
+/* Marked with Shift: a stronger tint and a bar on the left; the pick still shows among them. */
+.palette .row.marked {
+  background: color-mix(in srgb, var(--accent) 24%, var(--panel));
+  box-shadow: inset calc(3px * var(--ui-scale)) 0 0 var(--accent);
+}
+
+.palette .row.marked.sel {
+  background: color-mix(in srgb, var(--accent) 34%, var(--panel));
+}
+
 .palette .row.child {
   padding-left: calc(26px * var(--ui-scale));
 }
@@ -1726,6 +1736,12 @@ html.dragging-card .tile .term {
 
 .palette .agent-pick {
   margin-right: auto;
+}
+
+.palette .marks {
+  margin-right: calc(10px * var(--ui-scale));
+  color: var(--accent);
+  white-space: nowrap;
 }
 
 .palette .agent-pick span {
@@ -4433,6 +4449,7 @@ p.up-model {
   margin: 0 0 calc(12px * var(--ui-scale, 1));
   color: var(--danger);
   font-weight: 600;
+  white-space: pre-line;
 }
 
 /* ---- Editor search bar (search-panel.ts): in the panel's editor and the Find in Files preview ---- */
