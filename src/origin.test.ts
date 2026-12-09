@@ -51,6 +51,16 @@ describe("remoteText", () => {
     expect(text).not.toContain("user");
     expect(remoteText("/srv/git/r.git")).toBe("/srv/git/r.git");
   });
+
+  it("never shows a password with an @ or a / in it, nor a token in the query", () => {
+    expect(remoteText("https://user:p@ss@github.com/o/r.git")).toBe("github.com/o/r");
+    for (const url of ["https://user:pa/ss@github.com/o/r.git", "file:///srv/r.git?token=abc#x"]) {
+      const text = remoteText(url);
+      expect(text, url).not.toMatch(/pa\/ss|user|abc/);
+    }
+    expect(remoteText("https://github.com/o/r.git?token=abc")).toBe("github.com/o/r");
+    expect(parseRemote("https://github.com/o/r#readme")).toEqual({ host: "github.com", path: "o/r" });
+  });
 });
 
 describe("mainRemote and repoKeys", () => {
@@ -60,9 +70,15 @@ describe("mainRemote and repoKeys", () => {
     expect(mainRemote([])).toBeUndefined();
   });
 
-  it("names every GitHub remote as lowercase owner/repo", () => {
-    const keys = repoKeys([r("origin", "git@github.com:Owner/Repo.git"), r("upstream", "https://github.com/u/r"), r("x", "https://gitlab.com/g/r")]);
-    expect(keys).toEqual(["owner/repo", "u/r"]);
+  it("names every owner/repo remote in lowercase, whatever host or SSH alias it goes through", () => {
+    const keys = repoKeys([
+      r("origin", "git@github.com:Owner/Repo.git"),
+      r("work", "git@github-work:u/r.git"),
+      r("443", "ssh://git@ssh.github.com:443/s/r"),
+      r("sub", "https://gitlab.com/g/sub/r"),
+      r("disk", "/srv/git/r.git"),
+    ]);
+    expect(keys).toEqual(["owner/repo", "u/r", "s/r"]);
   });
 });
 
@@ -80,6 +96,11 @@ describe("originView", () => {
     expect(v.kind).toBe("gh");
     expect(v.text).toBe("o/r");
     expect(v.title.split("\n")).toEqual(["origin  github.com/o/r", "upstream  github.com/u/r"]);
+  });
+
+  it("knows GitHub over SSH on port 443", () => {
+    const v = originView(project({ remotes: [r("origin", "ssh://git@ssh.github.com:443/o/r.git")] }));
+    expect(v).toMatchObject({ kind: "gh", text: "o/r" });
   });
 
   it("names the host of a repo outside GitHub", () => {

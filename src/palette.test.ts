@@ -11,7 +11,7 @@ vi.mock("./ui", () => ({
 vi.mock("./tile", () => ({ escapeHtml: (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;") }));
 
 import { setLanguage, t } from "./i18n";
-import { Palette, type PaletteContext } from "./palette";
+import { changedRows, Palette, type PaletteContext } from "./palette";
 import { ProjectSizes } from "./project-size";
 import { RemovalQueue, WorktreeStore, type RemovalStep } from "./worktrees";
 
@@ -620,5 +620,50 @@ describe("palette origin and size", () => {
     w.projects = [lone];
     await opened(w);
     expect(row("lone")).toContain(" · 1.0 KB");
+  });
+
+  it("a size coming in does not scroll the list back to the picked row; moving does", async () => {
+    const w = world();
+    w.projects = [REPO, OTHER];
+    const ctx = context(w);
+    let answer!: (bytes: number | null) => void;
+    ctx.sizes = new ProjectSizes({ size: () => new Promise<number | null>((r) => (answer = r)) });
+    let scrolls = 0;
+    list.querySelector = (sel: string) => (sel === ".sel" ? { scrollIntoView: () => void scrolls++ } : null);
+    const palette = new Palette(ctx);
+    await palette.show();
+    await settle();
+    scrolls = 0;
+    answer(1024 * MB);
+    await settle();
+    expect(row("desk")).toContain(" · 1.0 GB");
+    expect(scrolls).toBe(0);
+    key("ArrowDown");
+    expect(scrolls).toBe(1);
+  });
+
+  it("a worktree inside the folder that its count did not leave out is not added twice", async () => {
+    const w = world();
+    const inner = p("/h/desk/trees/a", 0, "/h/desk");
+    w.projects = [REPO, inner];
+    const ctx = context(w);
+    ctx.worktrees = new WorktreeStore({ states: async (paths) => paths.map((x) => w.states[x] ?? null), size: async () => 512 * MB });
+    const store = { getItem: () => JSON.stringify({ [REPO.path]: { bytes: 1024 * MB, at: Date.now(), skip: [] } }), setItem: () => {} };
+    // Counted before the worktree was there; the new count never ends here.
+    ctx.sizes = new ProjectSizes({ size: () => new Promise<number | null>(() => {}) }, store);
+    const palette = new Palette(ctx);
+    await palette.show();
+    await settle();
+    expect(row("desk")).toContain(" · 1.0 GB");
+    expect(row("desk")).not.toContain(t("palette.sizeWorktrees", { n: 1, size: "512.0 MB" }));
+  });
+});
+
+describe("changedRows", () => {
+  it("names the rows whose HTML changed, or none to patch when the count changed", () => {
+    expect(changedRows(["a", "b", "c"], ["a", "B", "c"])).toEqual([1]);
+    expect(changedRows(["a", "b"], ["a", "b"])).toEqual([]);
+    expect(changedRows(["a", "b"], ["a", "b", "c"])).toBeNull();
+    expect(changedRows([], ["a"])).toBeNull();
   });
 });
