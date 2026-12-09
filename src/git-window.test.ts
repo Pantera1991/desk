@@ -33,6 +33,7 @@ const settings: FilesSettings = {
   browser: "auto",
   linkClick: "desk",
   fileEditor: "",
+  externalEditors: [],
   language: "en",
   theme: "desk",
   uiScale: 1,
