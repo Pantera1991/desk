@@ -589,7 +589,7 @@ export const en: Messages = {
   "fixed.agent": "picks the agent",
   "fixed.view": "changes the view (⇧ goes back)",
   "fixed.fold": "folds and unfolds a repo's worktrees or its merged group (with nothing typed)",
-  "fixed.foldAll": "folds and unfolds everything at once (with nothing typed)",
+  "fixed.foldAll": "folds and unfolds everything at once; with a query, puts the worktrees found under their projects",
   "fixed.removeMerged": "removes the merged worktrees in the list (worktree views)",
   "fixed.save": "save the file in the editor",
   "reserved.copy": "copy",

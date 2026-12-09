@@ -112,6 +112,10 @@ export class Palette {
   private expanded = new Set<string>();
   /** Repos whose worktrees are hidden (←); until the palette closes. */
   private collapsed = new Set<string>();
+  /** ⌘← with a query: the worktrees among the results are under their repos' rows; until the query changes. */
+  private rolled = false;
+  /** The row to pick at the next drawing, whatever was picked (a rowKey); one use. */
+  private pickNext: string | null = null;
   /** A removal is being confirmed: the palette's keys wait for the answer. */
   private asking = false;
   private agent = "claude";
@@ -159,6 +163,8 @@ export class Palette {
       this.moved = false;
       // Other rows now: a range of the old ones means nothing.
       this.unmark();
+      // Other results too: rolled up, a worktree typed by its name would hide under its repo.
+      this.rolled = false;
       this.refresh();
     });
     this.input.addEventListener("keydown", (e) => this.onKey(e));
@@ -309,10 +315,11 @@ export class Palette {
     const agents = this.ctx.agents().filter(usable);
     if (!agents.some((a) => a.id === this.agent)) this.agent = agents[0]?.id ?? "claude";
     // A row picked by hand stays picked when the GitHub list comes and moves the rows.
-    const keep = this.moved ? this.rowKey(this.selected) : null;
+    const keep = this.pickNext ?? (this.moved ? this.rowKey(this.selected) : null);
+    this.pickNext = null;
     const store = this.ctx.worktrees;
     const facts = this.facts();
-    const fold = { state: (path: string) => store.state(path), busy: this.ctx.isBusy, expanded: this.expanded, collapsed: this.collapsed, now: Date.now() };
+    const fold = { state: (path: string) => store.state(path), busy: this.ctx.isBusy, expanded: this.expanded, collapsed: this.collapsed, rolled: this.rolled, now: Date.now() };
     let r = viewRows(this.view, this.all, q, fold, facts);
     // Nothing in the view is called that: look in all projects, and on GitHub.
     const wide = this.view === "all" || (!!q.trim() && !r.length);
@@ -594,11 +601,20 @@ export class Palette {
   }
 
   /**
-   * ⌘← and ⌘→ with nothing typed: ⌘← hides every repo's worktrees (the pick
+   * ⌘← and ⌘→. With nothing typed: ⌘← hides every repo's worktrees (the pick
    * goes to the repo of the row it was on), ⌘→ shows them all, the merged
-   * groups unfolded too.
+   * groups unfolded too. With a query: ⌘← rolls the worktrees found up under
+   * their repos, ⌘→ lists them again; typing lists them again as well.
    */
   private foldAll(open: boolean): void {
+    if (this.input.value.trim()) {
+      // Results, not a tree: ⌘← puts the worktrees found under their repos' rows, ⌘→ lists them again.
+      const repo = this.shown[this.selected]?.parent;
+      this.rolled = !open;
+      if (repo && !open) this.pickNext = `p:${repo.path}`;
+      this.moved = true;
+      return;
+    }
     const repos = new Set(this.all.flatMap((p) => p.worktreeOf ?? []));
     if (open) {
       this.collapsed.clear();
@@ -666,7 +682,7 @@ export class Palette {
       this.selected = (this.selected - 1 + count) % count;
       this.moved = true;
       this.unmark();
-    } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && allKey(e) && !this.input.value.trim()) {
+    } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && allKey(e)) {
       // With ⌘ the whole tree at once: every repo's worktrees and every merged group.
       this.foldAll(e.key === "ArrowRight");
     } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && !this.input.value.trim()) {

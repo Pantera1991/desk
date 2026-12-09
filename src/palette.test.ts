@@ -866,6 +866,25 @@ describe("palette: ← and → fold the tree", () => {
     expect(shown()[0]).toMatch(/^> ▾ desk/);
   });
 
+  it("with a query, Ctrl⇧← puts the worktrees found under their repo, Ctrl⇧→ and typing list them again", async () => {
+    await opened(world());
+    const all = { ctrlKey: true, shiftKey: true };
+    input.value = "m";
+    input.fire("input", {});
+    expect(shown().some((r) => /\bm1\b/.test(r))).toBe(true);
+    down(shown().findIndex((r) => /\bm1\b/.test(r)));
+    expect(arrow("ArrowLeft", all)).toHaveBeenCalled();
+    // m1 and m2 are found: desk stands for them, and is the picked row.
+    expect(shown().some((r) => /\bm[12]\b/.test(r))).toBe(false);
+    expect(shown().find((r) => /▸ desk/.test(r))).toMatch(/^> ▸ desk · worktree: 2/);
+    arrow("ArrowRight", all);
+    expect(shown().filter((r) => /\bm[12]\b/.test(r)).length).toBe(2);
+    arrow("ArrowLeft", all);
+    input.value = "m1";
+    input.fire("input", {});
+    expect(shown()[0]).toMatch(/^> m1/);
+  });
+
   it("with a modifier key held, they do nothing to the tree", async () => {
     await opened(world());
     for (const held of ["shiftKey", "altKey", "metaKey", "ctrlKey"]) {

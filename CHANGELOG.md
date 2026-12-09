@@ -21,7 +21,8 @@
   nowej gałęzi `desk/<folder>`, zamiast blokować usunięcie.
 - **← i → zwijają drzewo w ⌘P.** Gdy nic nie jest wpisane, ← chowa worktree repo (wiersz
   pokazuje ▸ i ich liczbę), a → je pokazuje; tak samo zwija się i rozwija grupa scalonych.
-  `⌘←` i `⌘→` zwijają i rozwijają wszystko naraz.
+  `⌘←` i `⌘→` zwijają i rozwijają wszystko naraz, także przy wpisanym tekście: znalezione
+  worktree chowają się wtedy pod swoje projekty.
 - **Powiadomienia nie zabierają fokusu.** Kliknięcie „Zamknij” albo „Kopiuj błąd” na
   powiadomieniu nie odbiera już klawiszy palecie ani terminalowi.
 
