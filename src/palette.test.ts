@@ -833,6 +833,25 @@ describe("palette: ← and → fold the tree", () => {
     expect(shown()[3]).toMatch(/^> /);
   });
 
+  it("with a query, ← and → move the caret in the field instead of typing into it", async () => {
+    await opened(world());
+    const field = input as typeof input & { selectionStart: number; selectionEnd: number; selectionDirection: string; setSelectionRange(s: number, e: number, d: string): void };
+    field.value = "desk";
+    field.selectionStart = field.selectionEnd = 4;
+    field.selectionDirection = "none";
+    field.setSelectionRange = (s, e, d) => Object.assign(field, { selectionStart: s, selectionEnd: e, selectionDirection: d });
+    input.fire("input", {});
+    const before = shown();
+    expect(arrow("ArrowLeft")).toHaveBeenCalled();
+    expect([field.selectionStart, field.selectionEnd]).toEqual([3, 3]);
+    expect(arrow("ArrowLeft", { shiftKey: true })).toHaveBeenCalled();
+    expect([field.selectionStart, field.selectionEnd, field.selectionDirection]).toEqual([2, 3, "backward"]);
+    expect(arrow("ArrowRight")).toHaveBeenCalled();
+    expect([field.selectionStart, field.selectionEnd]).toEqual([3, 3]);
+    expect(field.value).toBe("desk");
+    expect(shown()).toEqual(before);
+  });
+
   it("with a query, ← and → are left to the text", async () => {
     await opened(world());
     input.value = "d";
