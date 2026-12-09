@@ -1,5 +1,13 @@
 # Zmiany
 
+## 0.2.19 (2026-12-09)
+
+- **Stan „w tle”.** Gdy Claude kończy turę i zostawia coś uruchomionego (powłokę, subagenta,
+  monitor), kafelek pokazuje ◐ w tle z biegnącym czasem zamiast „bezczynna” albo „gotowe”,
+  a powód nazywa zadanie, np. `shell · gh run watch`. Sesja wychodzi z tego stanu, gdy
+  kolejna tura skończy się bez zadań w tle. Zmiana gałęzi pyta o potwierdzenie także przy
+  sesji w tle.
+
 ## 0.2.18 (2026-12-09)
 
 - **Stan kafelka jako chip z czasem i powodem.** Na początku nagłówka kafelka stoi znak, słowo
