@@ -55,6 +55,13 @@ describe("rows", () => {
     expect(rows([dock, trucks], "trucks").map((r) => r.project.name)).toEqual(["trucks", "loading-dock"]);
     expect(rows([dock], "acme/tru").map((r) => r.project.name)).toEqual(["loading-dock"]);
   });
+
+  it("a repo name puts the project before its worktrees, however fresh they are", () => {
+    const remotes = [{ name: "origin", url: "git@github.com:acme/trucks.git" }];
+    const dock = { ...p("/h/loading-dock", 5), remotes };
+    const feat = { ...p("/h/loading-dock.worktrees/feat", 50, "/h/loading-dock"), remotes };
+    expect(rows([dock, feat], "trucks").map((r) => r.project.name)[0]).toBe("loading-dock");
+  });
 });
 
 describe("folding merged worktrees", () => {

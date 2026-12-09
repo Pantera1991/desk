@@ -505,6 +505,42 @@ describe("palette worktrees", () => {
     expect(cloned).toEqual([]);
   });
 
+  it("Enter on a repo name opens the project, not its fresher worktree", async () => {
+    const w = world();
+    const remotes = [{ name: "origin", url: "git@github.com:acme/trucks.git" }];
+    const dock = { ...p("/h/loading-dock", 3), remotes };
+    const feat = { ...p("/h/loading-dock.worktrees/feat", 0, "/h/loading-dock"), remotes };
+    w.projects = [feat, dock];
+    const ctx = context(w);
+    const opened: string[] = [];
+    ctx.open = (path) => void opened.push(path);
+    const palette = new Palette(ctx);
+    await palette.show();
+    await settle();
+    input.value = "trucks";
+    input.fire("input", {});
+    key("Enter");
+    await settle();
+    expect(opened).toEqual(["/h/loading-dock"]);
+  });
+
+  it("repos already on disk do not crowd out one to clone", async () => {
+    const w = world();
+    const mine = [1, 2, 3, 4, 5].map((i) => ({ ...p(`/h/t${i}`, i), remotes: [{ name: "origin", url: `git@github.com:acme/trucks-${i}.git` }] }));
+    w.projects = mine;
+    const ctx = context(w);
+    ctx.repos = async () => [1, 2, 3, 4, 5, 6].map((i) => ({ fullName: `acme/trucks-${i}`, description: null, private: true }));
+    const palette = new Palette(ctx);
+    await palette.show();
+    await settle();
+    input.value = "trucks";
+    input.fire("input", {});
+    // GitHub rows start with the repo's full name; project rows with their folder.
+    const toClone = shown().filter((r) => /^(> )?acme\//.test(r));
+    expect(toClone).toHaveLength(1);
+    expect(toClone[0]).toContain("acme/trucks-6");
+  });
+
   it("counts the size of each project, without its worktrees inside it", async () => {
     const w = world();
     const inner = p("/h/desk/trees/a", 1, "/h/desk");

@@ -62,7 +62,8 @@ function rank(query: string, p: Project, parent?: Project): number {
   const byParent = parent ? fuzzyScore(query, parent.name) - 50 : -1;
   const byPath = fuzzyScore(query, p.path) - 200;
   // The repo it was cloned from: its name like a parent's, "owner/repo" like a path.
-  const byRepo = repoPaths(p).flatMap((path) => [fuzzyScore(query, path.slice(path.lastIndexOf("/") + 1)) - 50, fuzzyScore(query, path) - 200]);
+  // A worktree shares its repo's remotes; the repo itself answers to them.
+  const byRepo = (parent ? [] : repoPaths(p)).flatMap((path) => [fuzzyScore(query, path.slice(path.lastIndexOf("/") + 1)) - 50, fuzzyScore(query, path) - 200]);
   return Math.max(byName, byParent, byPath, ...byRepo);
 }
 

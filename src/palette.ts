@@ -188,9 +188,8 @@ export class Palette {
     // Not offered to clone: a repo a project already comes from, or one whose name a folder has.
     const local = new Set(this.all.map((p) => p.name.toLowerCase()));
     const cloned = new Set(this.all.flatMap((p) => repoKeys(p.remotes)));
-    this.remote = matchRepos(this.repos, q, 5).filter(
-      (repo) => !local.has(repoName(repo).toLowerCase()) && !cloned.has(repo.fullName.toLowerCase()),
-    );
+    const toClone = this.repos.filter((repo) => !local.has(repoName(repo).toLowerCase()) && !cloned.has(repo.fullName.toLowerCase()));
+    this.remote = matchRepos(toClone, q, 5);
     const n = this.shown.length + this.remote.length;
     if (keep === null) this.selected = this.defaultRow(q);
     else this.selected = Math.max(0, this.indexOf(keep));
@@ -230,7 +229,7 @@ export class Palette {
     if (!name) return 0;
     const local = this.shown.findIndex((r) => !r.fold && r.project.name.toLowerCase() === name);
     if (local >= 0) return local;
-    const clone = this.shown.findIndex((r) => !r.fold && repoPaths(r.project).some((path) => path.split("/").pop()!.toLowerCase() === name));
+    const clone = this.shown.findIndex((r) => !r.fold && !r.parent && repoPaths(r.project).some((path) => path.split("/").pop()!.toLowerCase() === name));
     if (clone >= 0) return clone;
     const repo = exactRepo(this.remote, name);
     return repo >= 0 ? this.shown.length + repo : 0;

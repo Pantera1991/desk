@@ -1003,11 +1003,17 @@ fn worktree_size(path: String) -> Option<u64> {
 
 /// Bytes a project folder takes on disk, without the folders in `skip` (its
 /// worktrees inside it, counted on their own). A big build folder takes a
-/// minute to count, so the limit is long.
-#[tauri::command(async)]
-fn project_size(path: String, skip: Vec<String>) -> Option<u64> {
+/// minute to count, so the limit is long and the count runs on the blocking
+/// pool, where it holds no runtime worker the other commands need.
+#[tauri::command]
+async fn project_size(path: String, skip: Vec<String>) -> Option<u64> {
     let skip: Vec<PathBuf> = skip.into_iter().map(PathBuf::from).collect();
-    worktrees::dir_size_skipping(Path::new(&path), &skip, std::time::Duration::from_secs(300))
+    tauri::async_runtime::spawn_blocking(move || {
+        worktrees::dir_size_skipping(Path::new(&path), &skip, std::time::Duration::from_secs(300))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[tauri::command(async)]
@@ -1708,5 +1714,21 @@ mod main_window_tests {
             .unwrap();
         assert!(app.get_webview_window("main").is_none(), "the trap main_window avoids");
         assert_eq!(super::main_window(&app).map(|w| w.label().to_string()), Some("main".into()));
+    }
+}
+
+#[cfg(test)]
+mod project_size_tests {
+    /// A big folder takes minutes to count: the command must be a future whose
+    /// count runs on the blocking pool, not on a runtime worker it would hold.
+    #[test]
+    fn project_size_counts_on_the_blocking_pool() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("wt")).unwrap();
+        std::fs::write(tmp.path().join("one"), "123").unwrap();
+        std::fs::write(tmp.path().join("wt/two"), "12345").unwrap();
+        let path = tmp.path().to_string_lossy().into_owned();
+        let skip = vec![tmp.path().join("wt").to_string_lossy().into_owned()];
+        assert_eq!(tauri::async_runtime::block_on(super::project_size(path, skip)), Some(3));
     }
 }
