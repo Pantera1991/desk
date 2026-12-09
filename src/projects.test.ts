@@ -112,6 +112,18 @@ describe("folding merged worktrees", () => {
     expect(got[1].state?.dirty).toBe(2);
   });
 
+  it("a collapsed repo keeps its row, says how many worktrees it hides, and hides them", () => {
+    const got = rows(all, "", opts({ collapsed: new Set([repo.path]) }));
+    expect(got.map((r) => r.project.name)).toEqual(["desk", "other"]);
+    expect(got[0]).toMatchObject({ worktrees: 3, collapsed: true });
+  });
+
+  it("an open repo counts its worktrees too; a repo without any counts none", () => {
+    const got = rows(all, "", opts());
+    expect(got[0]).toMatchObject({ worktrees: 3, collapsed: false });
+    expect(got[3].worktrees).toBeUndefined();
+  });
+
   it("puts the newest worktree first in the group whatever the input order", () => {
     expect(shape([repo, m2, m1], opts())).toEqual(["desk", "[m1,m2]"]);
   });

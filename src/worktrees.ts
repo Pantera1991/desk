@@ -1,7 +1,7 @@
 // Git worktrees in the palette: what desk knows about each one, how a row
 // describes it, and removing them (always asked first; changes are dropped
 // only on the dialog's second button, Enter puts them in git stash).
-import type { RemoveChanges, RemoveFailure, WorktreeState } from "./api";
+import type { Removed, RemoveChanges, RemoveFailure, WorktreeState } from "./api";
 import { t } from "./i18n";
 import { formatSize } from "./upload-view";
 
@@ -188,9 +188,15 @@ function singleMessage(item: RemoveItem): string {
   const branch = s.branch ?? "";
   if (s.merged) {
     const goes = s.contained && !s.detached && branch !== "" && !PROTECTED.includes(branch);
-    return t(goes ? "palette.wtRemoveMerged" : "palette.wtRemoveMergedNoBranch", { ...vars, branch, base: s.base });
+    return t(goes ? "palette.wtRemoveMerged" : "palette.wtRemoveMergedNoBranch", { ...vars, branch, base: s.base }) + keptNote(item);
   }
-  return t(s.detached ? "palette.wtRemoveDetached" : "palette.wtRemoveUnmerged", { ...vars, branch, base: s.base, n: s.ahead });
+  return t(s.detached ? "palette.wtRemoveDetached" : "palette.wtRemoveUnmerged", { ...vars, branch, base: s.base, n: s.ahead }) + keptNote(item);
+}
+
+/** A detached HEAD whose commit is not in a base: its commits may be on no branch, and desk keeps them on a new one. */
+function keptNote(item: RemoveItem): string {
+  const s = item.state;
+  return s?.detached && !s.contained ? ` ${t("palette.wtKeepsCommits", { branch: `desk/${item.name}` })}` : "";
 }
 
 /**
@@ -302,8 +308,8 @@ export interface RemovalStep {
 }
 
 export interface RemovalIo {
-  /** True when its changes went to git stash first. `shown`: the changesId the dialog showed. */
-  remove(path: string, expectMerged: boolean, changes: RemoveChanges, shown: string | null): Promise<boolean>;
+  /** What it did besides deleting the folder. `shown`: the changesId the dialog showed. */
+  remove(path: string, expectMerged: boolean, changes: RemoveChanges, shown: string | null): Promise<Removed>;
   /** A worktree is gone; called before the next one starts. */
   removed(path: string): void;
   /** Before each removal, and when more join the run; `null` when nothing is left. */
@@ -349,6 +355,8 @@ export class RemovalQueue {
   private index = 0;
   private removed: string[] = [];
   private stashed: string[] = [];
+  /** Branches made for commits of a detached HEAD that nothing else held. */
+  private branches: string[] = [];
   private skipped: { item: RemoveItem; reason: string; changed: WorktreeState | null; stashed: boolean }[] = [];
 
   constructor(private io: RemovalIo) {}
@@ -379,7 +387,9 @@ export class RemovalQueue {
       this.io.progress({ index: this.index, total: this.total, name: item.name });
       try {
         const shown = item.state?.changesId ?? null;
-        if (await this.io.remove(item.path, item.state?.merged === true, item.changes ?? "refuse", shown)) this.stashed.push(item.name);
+        const done = await this.io.remove(item.path, item.state?.merged === true, item.changes ?? "refuse", shown);
+        if (done.stashed) this.stashed.push(item.name);
+        if (done.branch) this.branches.push(done.branch);
         this.removed.push(item.name);
         this.io.removed(item.path);
       } catch (err) {
@@ -389,22 +399,24 @@ export class RemovalQueue {
         this.skipped.push({ item, reason: reason + stashedNote(failure.stashed), changed: failure.changed, stashed: failure.stashed });
       }
     }
-    const { total, removed, stashed, skipped } = this;
+    const { total, removed, stashed, branches, skipped } = this;
     this.current = null;
     this.total = 0;
     this.index = 0;
     this.removed = [];
     this.stashed = [];
+    this.branches = [];
     this.skipped = [];
     this.io.progress(null);
     const refused = skipped.filter((s) => s.changed);
     const retry = refused.length === 1 ? { ...refused[0].item, state: refused[0].changed! } : undefined;
-    const stashNote = stashed.length ? `. ${t("palette.wtStashNote", { n: stashed.length })}` : "";
+    const branchNote = branches.length ? `. ${t("palette.wtKeptBranch", { branches: branches.join(", ") })}` : "";
+    const stashNote = (stashed.length ? `. ${t("palette.wtStashNote", { n: stashed.length })}` : "") + branchNote;
     if (total === 1) {
       const s = skipped[0];
       if (s?.changed) this.io.toast(t("palette.wtKeptChanges", { name: s.item.name, n: s.changed.dirty }) + stashedNote(s.stashed), true, retry);
       else if (s) this.io.toast(s.reason, true);
-      else this.io.toast(t(stashed.length ? "palette.wtRemovedStashed" : "palette.wtRemoved", { name: removed[0] }), false);
+      else this.io.toast(t(stashed.length ? "palette.wtRemovedStashed" : "palette.wtRemoved", { name: removed[0] }) + branchNote, false);
     } else if (skipped.length) {
       const list = skipped.map((s) => `${s.item.name}: ${s.reason}`).join("; ");
       this.io.toast(t("palette.wtRemovedSome", { n: removed.length, skipped: list }) + stashNote, true, retry);

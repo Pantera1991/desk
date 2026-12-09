@@ -15,6 +15,10 @@ export interface Row {
   expanded?: boolean;
   /** A worktree listed without its repo's row above it: the row says whose it is. */
   loose?: boolean;
+  /** A main repo's row without a query: how many worktrees it has (none: left out). */
+  worktrees?: number;
+  /** Its worktrees are hidden (← in the palette). */
+  collapsed?: boolean;
 }
 
 /** A merged worktree left alone this long is folded into its repo's group row. */
@@ -26,6 +30,8 @@ export interface FoldOptions {
   busy: (path: string) => boolean;
   /** Parent paths whose group is expanded. */
   expanded: Set<string>;
+  /** Repos whose worktrees are hidden, group row too. */
+  collapsed?: Set<string>;
   now: number;
 }
 
@@ -103,8 +109,10 @@ export function rows(projects: Project[], query: string, fold?: FoldOptions): Ro
   const out: Row[] = [];
   for (const p of projects) {
     if (parentOf(p)) continue;
-    out.push({ project: p, score: 0 });
     const kids = children.get(p.path) ?? [];
+    const collapsed = !!fold?.collapsed?.has(p.path);
+    out.push(kids.length ? { project: p, score: 0, worktrees: kids.length, collapsed } : { project: p, score: 0 });
+    if (collapsed && kids.length) continue;
     const row = (c: Project): Row => ({ project: c, parent: p, score: 0, state: fold?.state(c.path) });
     if (!fold) {
       for (const c of kids) out.push({ project: c, parent: p, score: 0 });

@@ -45,6 +45,14 @@ export interface WorktreeState {
 /** What a worktree removal does with changed or untracked files: refuse, put them in `git stash`, or drop them. */
 export type RemoveChanges = "refuse" | "stash" | "discard";
 
+/** What a worktree removal did besides deleting the folder. */
+export interface Removed {
+  /** The changes went to git stash first. */
+  stashed: boolean;
+  /** The branch made for commits nothing else held (a detached HEAD's). */
+  branch: string | null;
+}
+
 /** Why a worktree was not removed. `changed`: its changes stood in the way; the state git saw then. */
 export interface RemoveFailure {
   message: string;
@@ -949,11 +957,11 @@ export const api = {
   /**
    * `git worktree remove`; `changes` says what happens to changed files (`--force` only for "discard").
    * `expectMerged`: refuse when it is no longer merged. `shown`: the `changesId` the dialog showed;
-   * "discard" refuses when the changes are no longer those. True when the changes went to `git stash`.
-   * Rejects with a RemoveFailure.
+   * "discard" refuses when the changes are no longer those. Commits a detached HEAD holds alone
+   * are kept on a new branch first. Rejects with a RemoveFailure.
    */
   worktreeRemove: (path: string, expectMerged: boolean, changes: RemoveChanges, shown: string | null) =>
-    invoke<boolean>("worktree_remove", { path, expectMerged, changes, shown }),
+    invoke<Removed>("worktree_remove", { path, expectMerged, changes, shown }),
   /** The git window: branches, tags, HEAD. Rejects with a plain string. */
   gitRefs: (path: string) => invoke<RepoRefs>("git_refs", { path }),
   /** The git window: one page of the log from `skip`. Rejects with a plain string. */

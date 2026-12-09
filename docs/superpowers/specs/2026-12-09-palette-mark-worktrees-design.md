@@ -27,3 +27,11 @@ sposób wykonania do wyboru.
 - ⌘ + kliknięcie do zaznaczania pojedynczych: nie było w prośbie.
 - Zaznaczanie zwiniętej grupy jako całości: grupa ma już własne ⌘⌫ dla wszystkich scalonych.
 - Zabijanie sesji przy ⌘⌫ na zaznaczonych (jak dla jednego wiersza): zbyt łatwo zamknąć kilka pracujących sesji naraz.
+
+## ← i → zwijają drzewo
+
+Gdy nic nie jest wpisane (lista jest drzewem), ← i → bez klawiszy modyfikujących działają jak w drzewie plików:
+na repo ← chowa jego worktree (wiersz pokazuje ▸ i „worktree: N”), → je pokazuje (▾); na zwiniętej grupie scalonych
+→ ją rozwija, ← zwija, a na zwiniętej zwija całe repo; na wierszu worktree ← zwija to, w czym leży (grupę, inaczej
+repo) i przenosi wybór na ten wiersz. Z wpisanym tekstem albo z modyfikatorem strzałki zostają dla pola tekstowego.
+Zwinięcie trwa do zamknięcia palety, jak rozwinięcie grupy scalonych.

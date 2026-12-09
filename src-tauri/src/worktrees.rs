@@ -205,6 +205,27 @@ pub enum Changes {
     Discard,
 }
 
+/// What a removal did besides deleting the folder.
+#[derive(Debug, Default, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Removed {
+    /// The changes went to the stash first.
+    pub stashed: bool,
+    /// The branch made for commits nothing else held (those of a detached HEAD).
+    pub branch: Option<String>,
+}
+
+/// A branch for commits no ref holds: "desk/<folder>", or with the commit
+/// after the name when that is taken. None when git makes none of them.
+fn keep_on_branch(main: &Path, work_tree: &Path, sha: &str) -> Option<String> {
+    let folder = work_tree.file_name()?.to_string_lossy().into_owned();
+    let short = &sha[..sha.len().min(7)];
+    // `git branch` refuses a name that is taken or not a valid ref: the next one is tried.
+    [format!("desk/{folder}"), format!("desk/{folder}-{short}"), format!("desk/detached-{short}")]
+        .into_iter()
+        .find(|name| git(main, &["branch", "--no-track", name, sha], READ).is_some_and(|(code, _, _)| code == 0))
+}
+
 /// Why a worktree was not removed.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -264,8 +285,9 @@ fn nested_repos(work_tree: &Path) -> Option<Vec<String>> {
 /// nothing is removed; when it is and HEAD itself is in a base branch, its
 /// local branch goes along, unless that is one of [`PROTECTED`].
 /// `shown`: the `changes_id` of the state the user saw; changes are dropped
-/// only while they are still those. Ok(true): the changes were put in the stash first.
-pub fn remove(work_tree: &Path, expect_merged: bool, changes: Changes, shown: Option<&str>) -> Result<bool, RemoveFailure> {
+/// only while they are still those. Commits of a detached HEAD that no ref
+/// holds are kept on a new branch first (see [`Removed`]).
+pub fn remove(work_tree: &Path, expect_merged: bool, changes: Changes, shown: Option<&str>) -> Result<Removed, RemoveFailure> {
     let main = crate::git::main_repo_of(work_tree).ok_or_else(|| tr!("to nie jest worktree", "not a worktree").to_string())?;
     let unreadable = || tr!("nie udało się odczytać stanu worktree", "could not read the worktree's state").to_string();
     // The commit the checks below are about; read first, so a commit made
@@ -280,18 +302,11 @@ pub fn remove(work_tree: &Path, expect_merged: bool, changes: Changes, shown: Op
         .to_string()
         .into());
     }
-    // Commits of a detached HEAD have no branch to stay on: they must be on some ref.
-    if state.detached && !state.contained {
-        let held = read(work_tree, &["for-each-ref", "--contains", "HEAD", "--count=1", "refs/heads", "refs/remotes"]);
-        if !held.is_some_and(|out| !out.trim().is_empty()) {
-            return Err(tr!(
-                "commity tego worktree nie są na żadnej gałęzi; utwórz gałąź albo usuń go w terminalu",
-                "this worktree's commits are on no branch; create a branch or remove it in a terminal"
-            )
-            .to_string()
-            .into());
-        }
-    }
+    // Commits of a detached HEAD that no ref holds would go with the folder:
+    // they get a branch of their own, made right before the removal.
+    let orphan = state.detached
+        && !state.contained
+        && !read(work_tree, &["for-each-ref", "--contains", "HEAD", "--count=1", "refs/heads", "refs/remotes"]).is_some_and(|out| !out.trim().is_empty());
     let path = work_tree.to_str().ok_or_else(|| tr!("to nie jest worktree", "not a worktree").to_string())?;
     // git refuses a locked worktree only after a stash has taken its changes: say it first.
     if crate::git::git_dir(work_tree).is_some_and(|dir| dir.join("locked").exists()) {
@@ -342,6 +357,16 @@ pub fn remove(work_tree: &Path, expect_merged: bool, changes: Changes, shown: Op
             Changes::Discard => {}
         }
     }
+    let mut branch = None;
+    if orphan {
+        match keep_on_branch(&main, work_tree, &sha) {
+            Some(name) => branch = Some(name),
+            None => {
+                let message = tr!("nie udało się zapisać commitów tego worktree na nowej gałęzi", "could not keep this worktree's commits on a new branch");
+                return Err(RemoveFailure { stashed, ..RemoveFailure::from(message.to_string()) });
+            }
+        }
+    }
     let force = changes == Changes::Discard && state.dirty > 0;
     let args: &[&str] = if force { &["worktree", "remove", "--force", "--", path] } else { &["worktree", "remove", "--", path] };
     let failed = match git(&main, args, REMOVE_LIMIT) {
@@ -361,7 +386,7 @@ pub fn remove(work_tree: &Path, expect_merged: bool, changes: Changes, shown: Op
     if let Some(branch) = state.branch.as_deref().filter(|b| expect_merged && state.contained && !state.detached && !PROTECTED.contains(b)) {
         delete_branch_at(&main, branch, &sha);
     }
-    Ok(stashed)
+    Ok(Removed { stashed, branch })
 }
 
 /// Deletes the local branch only while it still points at `sha`, the commit
@@ -609,7 +634,7 @@ mod tests {
     fn removes_merged_worktree_and_its_branch() {
         let (_tmp, main) = repo();
         let wt = merged_wt(&main, "wt");
-        assert_eq!(remove(&wt, true, Changes::Refuse, None), Ok(false));
+        assert_eq!(remove(&wt, true, Changes::Refuse, None), Ok(Removed::default()));
         assert!(!wt.exists());
         assert!(!has_branch(&main, "feat/x"));
     }
@@ -619,7 +644,7 @@ mod tests {
         let (_tmp, main) = repo();
         let wt = add_wt(&main, "wt", "feat/x");
         commit(&wt, "b.txt", "b\n");
-        assert_eq!(remove(&wt, false, Changes::Refuse, None), Ok(false));
+        assert_eq!(remove(&wt, false, Changes::Refuse, None), Ok(Removed::default()));
         assert!(!wt.exists());
         assert!(has_branch(&main, "feat/x"));
     }
@@ -676,7 +701,7 @@ mod tests {
         let wt = merged_wt(&main, "wt");
         fs::write(wt.join("a.txt"), "changed\n").unwrap();
         fs::write(wt.join("new.txt"), "x").unwrap();
-        assert_eq!(remove(&wt, true, Changes::Stash, None), Ok(true));
+        assert_eq!(remove(&wt, true, Changes::Stash, None), Ok(Removed { stashed: true, branch: None }));
         assert!(!wt.exists());
         // Merged: the branch goes as before; the stash holds its commit.
         assert!(!has_branch(&main, "feat/x"));
@@ -693,7 +718,7 @@ mod tests {
         fs::write(wt.join("a.txt"), "changed\n").unwrap();
         fs::write(wt.join("new.txt"), "x").unwrap();
         let shown = state(&wt).unwrap().changes_id;
-        assert_eq!(remove(&wt, false, Changes::Discard, Some(&shown)), Ok(false));
+        assert_eq!(remove(&wt, false, Changes::Discard, Some(&shown)), Ok(Removed::default()));
         assert!(!wt.exists());
         assert!(has_branch(&main, "feat/x"));
         assert_eq!(stashes(&main), "");
@@ -812,7 +837,7 @@ mod tests {
     fn stash_of_a_clean_worktree_makes_none() {
         let (_tmp, main) = repo();
         let wt = merged_wt(&main, "wt");
-        assert_eq!(remove(&wt, true, Changes::Stash, None), Ok(false));
+        assert_eq!(remove(&wt, true, Changes::Stash, None), Ok(Removed::default()));
         assert!(!wt.exists());
         assert_eq!(stashes(&main), "");
     }
@@ -845,7 +870,7 @@ mod tests {
         commit(&main, ".gitignore", ".env\n");
         let wt = merged_wt(&main, "wt");
         fs::write(wt.join(".env"), "x").unwrap();
-        assert_eq!(remove(&wt, true, Changes::Refuse, None), Ok(false));
+        assert_eq!(remove(&wt, true, Changes::Refuse, None), Ok(Removed::default()));
         assert!(!wt.exists());
     }
 
@@ -865,7 +890,7 @@ mod tests {
         commit(&wt, "b.txt", "b\n");
         git(&main, &["merge", "-q", "--no-ff", "-m", "merge", "develop"]);
         assert!(state(&wt).unwrap().merged);
-        assert_eq!(remove(&wt, true, Changes::Refuse, None), Ok(false));
+        assert_eq!(remove(&wt, true, Changes::Refuse, None), Ok(Removed::default()));
         assert!(!wt.exists());
         assert!(has_branch(&main, "develop"));
     }
@@ -875,7 +900,7 @@ mod tests {
         let (_tmp, main) = repo();
         let wt = merged_wt(&main, "wt zażółć");
         assert!(state(&wt).unwrap().merged);
-        assert_eq!(remove(&wt, true, Changes::Refuse, None), Ok(false));
+        assert_eq!(remove(&wt, true, Changes::Refuse, None), Ok(Removed::default()));
         assert!(!wt.exists());
     }
 
@@ -895,7 +920,7 @@ mod tests {
         let a = add_wt(&main, "a", "feat/a");
         let b = add_wt(&main, "b", "feat/b");
         fs::remove_dir_all(&b).unwrap();
-        assert_eq!(remove(&a, false, Changes::Refuse, None), Ok(false));
+        assert_eq!(remove(&a, false, Changes::Refuse, None), Ok(Removed::default()));
         assert!(main.join(".git/worktrees/b/HEAD").exists());
         assert!(!main.join(".git/worktrees/a").exists());
     }
@@ -933,7 +958,7 @@ mod tests {
         let s = state(&wt).unwrap();
         assert!(s.merged);
         assert!(!s.contained);
-        assert_eq!(remove(&wt, true, Changes::Refuse, None), Ok(false));
+        assert_eq!(remove(&wt, true, Changes::Refuse, None), Ok(Removed::default()));
         assert!(!wt.exists());
         // Its own commits are in no base: only the folder goes.
         assert!(has_branch(&main, "feat/x"));
@@ -952,7 +977,7 @@ mod tests {
     fn branch_stays_when_the_page_did_not_expect_merged() {
         let (_tmp, main) = repo();
         let wt = merged_wt(&main, "wt");
-        assert_eq!(remove(&wt, false, Changes::Refuse, None), Ok(false));
+        assert_eq!(remove(&wt, false, Changes::Refuse, None), Ok(Removed::default()));
         assert!(!wt.exists());
         assert!(has_branch(&main, "feat/x"));
     }
@@ -967,8 +992,9 @@ mod tests {
         commit(&main, "c.txt", "c\n");
         git(&main, &["cherry-pick", sha.trim()]);
         assert!(state(&wt).unwrap().merged);
-        assert!(remove(&wt, true, Changes::Refuse, None).is_err());
-        assert!(wt.exists());
+        // The same changes, but not this commit: it stays on a branch of its own.
+        assert_eq!(remove(&wt, true, Changes::Refuse, None), Ok(Removed { stashed: false, branch: Some("desk/wt".into()) }));
+        assert_eq!(git(&main, &["rev-parse", "desk/wt"]), sha);
     }
 
     #[test]
@@ -986,13 +1012,53 @@ mod tests {
     }
 
     #[test]
-    fn detached_commits_on_no_branch_are_kept() {
+    fn detached_commits_on_no_branch_go_to_a_branch_of_their_own() {
         let (_tmp, main) = repo();
         let wt = main.parent().unwrap().join("wt");
         git(&main, &["worktree", "add", "-q", "--detach", wt.to_str().unwrap()]);
         commit(&wt, "b.txt", "b\n");
-        assert!(remove(&wt, false, Changes::Refuse, None).is_err());
-        assert!(wt.join("b.txt").exists());
+        let sha = git(&wt, &["rev-parse", "HEAD"]);
+        assert_eq!(remove(&wt, false, Changes::Refuse, None), Ok(Removed { stashed: false, branch: Some("desk/wt".into()) }));
+        assert!(!wt.exists());
+        assert_eq!(git(&main, &["rev-parse", "desk/wt"]), sha);
+    }
+
+    #[test]
+    fn a_taken_name_gets_the_commit_after_it() {
+        let (_tmp, main) = repo();
+        git(&main, &["branch", "desk/wt"]);
+        let wt = main.parent().unwrap().join("wt");
+        git(&main, &["worktree", "add", "-q", "--detach", wt.to_str().unwrap()]);
+        commit(&wt, "b.txt", "b\n");
+        let sha = git(&wt, &["rev-parse", "HEAD"]);
+        let branch = format!("desk/wt-{}", &sha[..7]);
+        assert_eq!(remove(&wt, false, Changes::Refuse, None), Ok(Removed { stashed: false, branch: Some(branch.clone()) }));
+        assert_eq!(git(&main, &["rev-parse", &branch]), sha);
+        // The branch that had the name keeps pointing where it did.
+        assert_ne!(git(&main, &["rev-parse", "desk/wt"]), sha);
+    }
+
+    #[test]
+    fn detached_commits_and_changes_both_stay() {
+        let (_tmp, main) = repo();
+        let wt = main.parent().unwrap().join("wt");
+        git(&main, &["worktree", "add", "-q", "--detach", wt.to_str().unwrap()]);
+        commit(&wt, "b.txt", "b\n");
+        fs::write(wt.join("new.txt"), "x").unwrap();
+        assert_eq!(remove(&wt, false, Changes::Stash, None), Ok(Removed { stashed: true, branch: Some("desk/wt".into()) }));
+        assert_eq!(git(&main, &["show", "stash@{0}^3:new.txt"]), "x");
+        assert_eq!(git(&main, &["show", "desk/wt:b.txt"]), "b\n");
+    }
+
+    #[test]
+    fn a_refused_removal_makes_no_branch() {
+        let (_tmp, main) = repo();
+        let wt = main.parent().unwrap().join("wt");
+        git(&main, &["worktree", "add", "-q", "--detach", wt.to_str().unwrap()]);
+        commit(&wt, "b.txt", "b\n");
+        fs::write(wt.join("new.txt"), "x").unwrap();
+        assert!(remove(&wt, false, Changes::Refuse, None).unwrap_err().changed.is_some());
+        assert_eq!(git(&main, &["branch", "--list", "desk/*"]), "");
     }
 
     #[test]
@@ -1002,7 +1068,7 @@ mod tests {
         commit(&one, "b.txt", "b\n");
         let two = main.parent().unwrap().join("two");
         git(&main, &["worktree", "add", "-q", "--detach", two.to_str().unwrap(), "feat/y"]);
-        assert_eq!(remove(&two, false, Changes::Refuse, None), Ok(false));
+        assert_eq!(remove(&two, false, Changes::Refuse, None), Ok(Removed::default()));
         assert!(!two.exists());
         assert!(has_branch(&main, "feat/y"));
     }
