@@ -1,5 +1,30 @@
 # Zmiany
 
+## 0.3.0 (2026-12-09)
+
+- **Widoki w ⌘P.** Po lewej stronie palety stoi szyna widoków z licznikami: Wszystkie, Aktywne
+  (otwarty kafelek albo sesja w tle), Częste (najczęściej otwierane z palety w ostatnich
+  30 dniach), Start z aplikacją, worktree (wszystkie, ze zmianami, do sprzątania z sumą miejsca)
+  i pochodzenie (GitHub, tylko lokalnie, bez gita). `⌃Tab` i `⌃⇧Tab` przechodzą po widokach,
+  klik też. Szukanie działa w wybranym widoku, a gdy nic w nim nie pasuje, paleta pokazuje
+  wyniki ze wszystkich projektów i mówi o tym.
+- **Czytelniejszy wiersz w ⌘P.** Wiersz jest ułożony w kolumny: nazwa, ścieżka projektu albo
+  gałąź worktree, na żółto to, co zostało do zrobienia (zmiany, commity), znaczki, rozmiar
+  i wiek. Ścieżka worktree przeszła do dymka, okno palety jest szersze i nie skacze między
+  widokami, a repo z GitHuba ma jego znak.
+- **Sprzątanie worktree naraz.** W widokach worktree `⌘⇧⌫` (poza macOS `Ctrl⇧Del`) usuwa
+  wszystkie scalone z listy po jednym pytaniu. `⇧↑` / `⇧↓` albo `⇧` z kliknięciem zaznacza
+  kilka worktree: `↵` otwiera je wszystkie, `⌘⌫` usuwa je po jednym pytaniu, `Esc` odznacza.
+- **Usuwanie worktree ze zmianami.** Gdy w usuwanym worktree są zmiany, desk pokazuje je
+  i pyta, co z nimi zrobić: odłożyć do `git stash` albo usunąć razem z folderem. Wcześniej
+  odmawiał. Commity worktree z odłączonym HEAD, których nie ma na żadnej gałęzi, zostają na
+  nowej gałęzi `desk/<folder>`, zamiast blokować usunięcie.
+- **← i → zwijają drzewo w ⌘P.** Gdy nic nie jest wpisane, ← chowa worktree repo (wiersz
+  pokazuje ▸ i ich liczbę), a → je pokazuje; tak samo zwija się i rozwija grupa scalonych.
+  `⌘←` i `⌘→` zwijają i rozwijają wszystko naraz.
+- **Powiadomienia nie zabierają fokusu.** Kliknięcie „Zamknij” albo „Kopiuj błąd” na
+  powiadomieniu nie odbiera już klawiszy palecie ani terminalowi.
+
 ## 0.2.20 (2026-12-09)
 
 - **Zadanie w tle to znaczek, nie stan.** Po skończonej turze kafelek jest „gotowe” albo
