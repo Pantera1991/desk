@@ -78,6 +78,8 @@ import {
 } from "./thermal";
 import { toast } from "./ui";
 import { UPDATE_EVERY_MS, updateStatusHtml, type UpdateStatus } from "./updates";
+import changelog from "../CHANGELOG.md?raw";
+import { RELEASES_URL, changesHtml, latestChanges } from "./changelog";
 
 export interface SettingsContext {
   home: () => string;
@@ -160,7 +162,7 @@ export interface SettingsContext {
 }
 
 /** The groups of Options, in the sidebar's order. */
-export type Group = "general" | "look" | "window" | "terminal" | "projects" | "claude" | "stats" | "power" | "docker" | "upload" | "keys";
+export type Group = "general" | "look" | "window" | "terminal" | "projects" | "claude" | "stats" | "power" | "docker" | "upload" | "keys" | "version";
 
 const GROUP_NAMES: Record<Group, MessageKey> = {
   general: "settings.general",
@@ -174,7 +176,13 @@ const GROUP_NAMES: Record<Group, MessageKey> = {
   docker: "settings.docker",
   upload: "settings.upload",
   keys: "settings.keys",
+  version: "settings.version",
 };
+
+/** Options → Version show this many of the newest changelog entries… */
+const CHANGES_SHOWN = 10;
+/** …the first ones whole, the rest folded to their headline. */
+const CHANGES_WHOLE = 5;
 
 /** The text of an element as words: its pieces apart, not glued ("w desk" + "w przeglądarce"). */
 function words(el: HTMLElement): string {
@@ -749,6 +757,8 @@ export class Settings {
   /** Waiting for a new shortcut: "dropdown" or a binding id (keys.ts). */
   private recording: string | null = null;
   private tab: Group = "general";
+  /** Options → Version: the folded changes are all unfolded. */
+  private changesOpen = false;
   /** What is typed in the search field; "" shows the chosen group. */
   private query = "";
   /** "program" chosen for the file editor while no command is saved yet. */
@@ -1042,11 +1052,6 @@ export class Settings {
           ).join("")}</select></label>
       <label class="line" data-row><input type="checkbox" data-k="notify" ${layout.notifications ? "checked" : ""}/> ${t("settings.notify")}</label>`,
         ) +
-          section(
-            t("settings.updates"),
-            `<div class="line" data-row><span class="dim">desk <span data-k="version"></span> · ${t("settings.updatesHow", { minutes: UPDATE_EVERY_MS / 60_000 })}</span> <button data-k="update">${t("settings.checkNow")}</button></div>
-      <div class="line" data-row data-k="update-status">${updateStatusHtml(this.ctx.updates())}</div>`,
-          ) +
           section(
             t("settings.github"),
             `<p class="dim small" data-row>${t("settings.githubAbout")}</p>
@@ -1355,6 +1360,20 @@ export class Settings {
           ).join("")}</div>` +
           section("", `<p class="dim small" data-row>${t("settings.escNote")}</p>`),
       ],
+      // Last in the sidebar: what this desk is, and what changed lately.
+      [
+        "version",
+        section(
+          t("settings.updates"),
+          `<div class="line" data-row><span class="dim">desk <span data-k="version"></span> · ${t("settings.updatesHow", { minutes: UPDATE_EVERY_MS / 60_000 })}</span> <button data-k="update">${t("settings.checkNow")}</button></div>
+      <div class="line" data-row data-k="update-status">${updateStatusHtml(this.ctx.updates())}</div>`,
+        ) +
+          section(
+            t("settings.changes"),
+            `<div class="changes">${changesHtml(latestChanges(changelog, CHANGES_SHOWN), CHANGES_WHOLE, this.changesOpen)}</div>
+      <div class="line"><button data-k="changes-unfold">${t(this.changesOpen ? "settings.changesFold" : "settings.changesUnfold")}</button><button data-k="changes-all">${t("settings.changesAll")}</button></div>`,
+          ),
+      ],
     ];
     // Every group is in the page (the hidden ones too), so every field keeps its listener.
     box.innerHTML = `
@@ -1431,6 +1450,15 @@ export class Settings {
       await this.ctx.checkUpdate();
       b.disabled = false;
       b.textContent = t("settings.checkNow");
+    });
+    // All the folded changes at once; a click on one still folds it alone.
+    box.querySelector<HTMLButtonElement>('[data-k="changes-unfold"]')!.addEventListener("click", (e) => {
+      this.changesOpen = !this.changesOpen;
+      box.querySelectorAll<HTMLDetailsElement>("details.change").forEach((d) => (d.open = this.changesOpen));
+      (e.currentTarget as HTMLButtonElement).textContent = t(this.changesOpen ? "settings.changesFold" : "settings.changesUnfold");
+    });
+    box.querySelector<HTMLButtonElement>('[data-k="changes-all"]')!.addEventListener("click", () => {
+      void api.openExternal(RELEASES_URL, this.ctx.layout().browser).catch((err) => toast(String(err), { kind: "error" }));
     });
     this.bindUpdate(box);
     this.bindGithub(box);

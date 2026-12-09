@@ -2296,6 +2296,43 @@ html.dragging-card .tile .term {
   font-size: calc(10px * var(--ui-scale));
 }
 
+/* Options → Version: the newest entries of the changelog. */
+.settings .changes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 76ch;
+}
+
+.settings .change-version {
+  margin-top: 4px;
+  color: var(--accent);
+}
+
+.settings .change {
+  margin: 0;
+  padding-left: calc(12px * var(--ui-scale));
+  border-left: 2px solid var(--line-hi);
+  line-height: 1.5;
+  color: var(--dim);
+}
+
+.settings .change strong {
+  color: var(--fg);
+}
+
+.settings .change code {
+  color: var(--fg);
+}
+
+.settings details.change > summary {
+  cursor: pointer;
+}
+
+.settings details.change > p {
+  margin: 4px 0 0;
+}
+
 /* Options → Heat and coffee → Temperature: the fan steps table and its chart. */
 .settings .fan-steps {
   display: flex;

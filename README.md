@@ -226,9 +226,9 @@ xattr -dr com.apple.quarantine /Applications/desk.app
 ### Aktualizacje
 
 desk sprawdza, czy w Releases jest nowsza wersja, zaraz po starcie i potem co 30 minut (Opcje →
-Aktualizacje → „Sprawdź teraz” sprawdza od razu). Repozytorium jest prywatne, więc pyta przez GitHub
+Wersja → „Sprawdź teraz” sprawdza od razu). Repozytorium jest prywatne, więc pyta przez GitHub
 CLI (`gh`, zalogowane kontem z dostępem); bez `gh` nie ma powiadomień, a Opcje mówią dlaczego. Nowa
-wersja pojawia się u góry jako `↑ 0.1.x` i w Opcje → Aktualizacje z przyciskiem „Zainstaluj”, a komunikat
+wersja pojawia się u góry jako `↑ 0.1.x` i w Opcje → Wersja z przyciskiem „Zainstaluj”, a komunikat
 o niej wyskakuje raz na wersję. Gdy nowej wersji nie ma, Opcje mówią, kiedy ostatnio sprawdzono.
 Kliknięcie pobiera nową wersję, podmienia aplikację i uruchamia ponownie:
 
