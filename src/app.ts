@@ -35,6 +35,7 @@ import { label, mark, sizable, splitLine, watchDrag, type Box } from "./drag";
 import { Palette } from "./palette";
 import { pickColor, PROJECT_COLORS, projectColor } from "./projects";
 import { checkProgress, checkText, confirmRemoval, removalProgress, removalText, RemovalQueue, WorktreeStore, type CheckStep, type RemoveItem } from "./worktrees";
+import { ProjectOpens } from "./project-opens";
 import { ProjectSizes } from "./project-size";
 
 /** A worktree check shorter than this shows no card: it would only flash. */
@@ -389,6 +390,7 @@ export class App {
       sizes: this.projectSizes,
       isBusy: (path) => this.inUse(path),
       removals: this.removals,
+      opens: new ProjectOpens(localStorage),
     });
     this.settings = new Settings({
       home: () => this.home,

@@ -12,6 +12,7 @@ vi.mock("./tile", () => ({ escapeHtml: (s: string) => s.replace(/&/g, "&amp;").r
 
 import { setLanguage, t } from "./i18n";
 import { changedRows, Palette, type PaletteContext } from "./palette";
+import { ProjectOpens } from "./project-opens";
 import { ProjectSizes } from "./project-size";
 import { RemovalQueue, WorktreeStore, type RemovalStep } from "./worktrees";
 
@@ -45,6 +46,8 @@ let input: ReturnType<typeof fakeEl>;
 let list: ReturnType<typeof fakeEl>;
 /** The footer's word after esc. */
 let escLabel: ReturnType<typeof fakeEl> & { textContent?: string };
+let rail: ReturnType<typeof fakeEl>;
+let head: ReturnType<typeof fakeEl>;
 
 const p = (path: string, daysAgo: number, worktreeOf: string | null = null): Project => ({
   path,
@@ -148,6 +151,7 @@ function context(w: World): PaletteContext {
       size: async () => 1024,
     }),
     isBusy: (path) => w.busy.has(path) || w.running.has(path),
+    opens: new ProjectOpens(),
     sizes: new ProjectSizes({ size: async () => null }),
     removals: new RemovalQueue({
       remove: async (path, expectMerged) => {
@@ -213,10 +217,13 @@ beforeEach(() => {
   setLanguage("pl");
   input = fakeEl();
   list = fakeEl();
+  rail = fakeEl();
+  head = fakeEl();
   const pick = fakeEl();
   escLabel = fakeEl();
   const root = fakeEl();
-  root.querySelector = (sel) => (sel === "input" ? input : sel === ".list" ? list : sel === ".esc-label" ? escLabel : pick);
+  root.querySelector = (sel) =>
+    sel === "input" ? input : sel === ".list" ? list : sel === ".esc-label" ? escLabel : sel === ".views-rail" ? rail : sel === ".views-head" ? head : pick;
   vi.stubGlobal("document", { createElement: () => root, body: { appendChild() {} }, documentElement: {} });
   choiceBox.mockReset();
   toast.mockReset();
@@ -260,7 +267,7 @@ describe("palette worktrees", () => {
     let rows = shown();
     expect(rows[2]).toMatch(/^> ▾/);
     expect(rows[3]).toContain("m1");
-    expect(rows[4]).toContain("m2 · chore/release-1");
+    expect(rows[4]).toContain("m2 chore/release-1");
     expect(rows[3]).toContain(t("palette.tagMerged"));
     key("Enter");
     rows = shown();
@@ -789,7 +796,7 @@ describe("palette origin and size", () => {
     await palette.show();
     await settle();
     const desk = row("desk");
-    expect(desk).toContain(" · 1.5 GB");
+    expect(desk).toContain(">1.5 GB</span>");
     for (const line of [
       t("palette.sizeFolder", { size: "1.0 GB" }),
       t("palette.sizeWorktrees", { n: 1, size: "512.0 MB" }),
@@ -805,7 +812,7 @@ describe("palette origin and size", () => {
     const lone = p("/h/wt/lone", 1, "/h/gone");
     w.projects = [lone];
     await opened(w);
-    expect(row("lone")).toContain(" · 1.0 KB");
+    expect(row("lone")).toContain(">1.0 KB</span>");
   });
 
   it("a size coming in does not scroll the list back to the picked row; moving does", async () => {
@@ -822,7 +829,7 @@ describe("palette origin and size", () => {
     scrolls = 0;
     answer(1024 * MB);
     await settle();
-    expect(row("desk")).toContain(" · 1.0 GB");
+    expect(row("desk")).toContain(">1.0 GB</span>");
     expect(scrolls).toBe(0);
     key("ArrowDown");
     expect(scrolls).toBe(1);
@@ -840,8 +847,152 @@ describe("palette origin and size", () => {
     const palette = new Palette(ctx);
     await palette.show();
     await settle();
-    expect(row("desk")).toContain(" · 1.0 GB");
+    expect(row("desk")).toContain(">1.0 GB</span>");
     expect(row("desk")).not.toContain(t("palette.sizeWorktrees", { n: 1, size: "512.0 MB" }));
+  });
+});
+
+/** A click on the rail. */
+const pickView = (view: string) => rail.fire("mousedown", { preventDefault() {}, target: { closest: () => ({ dataset: { view } }) } });
+/** The rail as text, the picked view marked with ">". */
+const views = () =>
+  rail.innerHTML
+    .split('<div class="view ')
+    .slice(1)
+    .map((html) => html.split('<div class="sep"')[0]!)
+    .map((html) => (html.startsWith("on") ? "> " : "") + html.slice(html.indexOf(">") + 1).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
+
+describe("palette views", () => {
+  it("the rail lists the views with what they hold, the picked one lit", async () => {
+    const w = world();
+    w.busy.add(OTHER.path);
+    await opened(w);
+    expect(views()[0]).toBe(`> ${t("palette.viewAll")} 5`);
+    expect(views()).toContain(`${t("palette.viewActive")} 1`);
+    expect(views()).toContain(`${t("palette.viewWtDirty")} 1`);
+    // What cleaning up gives back, not how many there are.
+    expect(views()).toContain(`${t("palette.viewWtClean")} 2.0 KB`);
+    expect(views()).toContain(`${t("palette.viewLocal")} 2`);
+    // No project on another host: that view is not offered.
+    expect(views().some((v) => v.includes(t("palette.viewOtherRemote")))).toBe(false);
+  });
+
+  it("a view lists only its projects; a worktree without its repo's row says whose it is", async () => {
+    await opened(world());
+    pickView("wtClean");
+    const rows = shown();
+    expect(rows.slice(0, 2).map((r) => r.replace(/^> /, "").split(" ")[0])).toEqual(["m1", "m2"]);
+    expect(rows[0]).toMatch(/^> m1/);
+    expect(rows[0]).toContain("worktree desk");
+    expect(rows.some((r) => r.includes("dirty") || r.includes("other"))).toBe(false);
+    expect(head.innerHTML).toContain(t("palette.aboutWtClean"));
+    expect(views().find((v) => v.startsWith(">"))).toContain(t("palette.viewWtClean"));
+  });
+
+  it("⌃Tab goes to the next view and ⌃⇧Tab back, around the ends", async () => {
+    await opened(world());
+    key("Tab", true);
+    expect(views().find((v) => v.startsWith(">"))).toContain(t("palette.viewActive"));
+    expect(shown()[0]).toBe(t("palette.viewEmpty"));
+    input.fire("keydown", { key: "Tab", ctrlKey: true, shiftKey: true, preventDefault() {} });
+    input.fire("keydown", { key: "Tab", ctrlKey: true, shiftKey: true, preventDefault() {} });
+    expect(views().find((v) => v.startsWith(">"))).toContain(t("palette.viewNoGit"));
+  });
+
+  it("a query that nothing in the view answers looks in all projects and says so", async () => {
+    await opened(world());
+    pickView("wtClean");
+    input.value = "other";
+    input.fire("input", {});
+    const rows = shown();
+    expect(rows[0]).toBe(t("palette.viewFellBack", { view: t("palette.viewWtClean") }));
+    expect(rows[1]).toMatch(/^> other/);
+    // A query the view does answer stays in the view.
+    input.value = "m";
+    input.fire("input", {});
+    expect(shown().filter((r) => /\bm[12]\b/.test(r)).length).toBe(2);
+    expect(shown().some((r) => r.includes("dirty"))).toBe(false);
+  });
+
+  it("the view stays for the next ⌘P", async () => {
+    const palette = await opened(world());
+    pickView("wtDirty");
+    key("Escape");
+    expect(palette.isOpen).toBe(false);
+    await palette.show();
+    await settle();
+    expect(views().find((v) => v.startsWith(">"))).toContain(t("palette.viewWtDirty"));
+    expect(shown()[0]).toMatch(/^> dirty/);
+  });
+
+  it("Enter counts the open, a worktree's for its repo, and “Frequent” lists by it", async () => {
+    const w = world();
+    const ctx = context(w);
+    const openedPaths: string[] = [];
+    ctx.open = (path) => void openedPaths.push(path);
+    const palette = new Palette(ctx);
+    await palette.show();
+    await settle();
+    pickView("frequent");
+    expect(shown()[0]).toBe(t("palette.viewEmptyFrequent"));
+    pickView("all");
+    // A new ⌘P is a new field: the fake one would keep the old one's listeners.
+    const again = async () => {
+      input = fakeEl();
+      await palette.show();
+      await settle();
+    };
+    down(1); // the dirty worktree of desk
+    key("Enter");
+    await again();
+    down(3); // other
+    key("Enter");
+    await again();
+    down(3);
+    key("Enter");
+    expect(openedPaths).toEqual([DIRTY.path, OTHER.path, OTHER.path]);
+    await again();
+    pickView("frequent");
+    const rows = shown();
+    expect(rows[0]).toMatch(/^> other/);
+    expect(rows[0]).toContain("2×");
+    expect(rows[1]).toMatch(/^desk/);
+    expect(rows[1]).toContain("1×");
+    expect(rows.some((r) => r.includes("dirty"))).toBe(false);
+  });
+
+  it("Ctrl⇧Del in a worktree view asks about every merged worktree listed, then removes them", async () => {
+    const w = world();
+    choiceBox.mockResolvedValue("ok");
+    await opened(w);
+    pickView("wt");
+    expect(head.innerHTML).toContain(t("palette.wtRemoveAllKey", { n: 2 }));
+    input.fire("keydown", { key: "Delete", ctrlKey: true, shiftKey: true, preventDefault() {} });
+    await settle();
+    expect(choiceBox).toHaveBeenCalledTimes(1);
+    expect(choiceBox.mock.calls[0][0]).toBe(t("palette.wtRemoveListed", { n: 2, size: " (2.0 KB)" }));
+    expect(choiceBox.mock.calls[0][2]?.details).toEqual(["desk: m1", "desk: m2"]);
+    // Never the one with changes, nor one somebody works in.
+    expect(w.removed).toEqual([
+      [M1.path, true],
+      [M2.path, true],
+    ]);
+  });
+
+  it("Ctrl⇧Del leaves a merged worktree in use alone and removes nothing outside the worktree views", async () => {
+    const w = world();
+    w.busy.add(M1.path);
+    w.busy.add(M2.path);
+    choiceBox.mockResolvedValue("ok");
+    await opened(w);
+    input.fire("keydown", { key: "Delete", ctrlKey: true, shiftKey: true, preventDefault() {} });
+    pickView("wt");
+    input.fire("keydown", { key: "Delete", ctrlKey: true, shiftKey: true, preventDefault() {} });
+    await settle();
+    expect(choiceBox).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast.mock.calls[0][0]).toBe(t("palette.wtNoneMerged"));
+    expect(w.removed).toEqual([]);
   });
 });
 

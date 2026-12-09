@@ -112,6 +112,8 @@ export const FIXED: { group: Group; keys: string; label: MessageKey }[] = [
   { group: "palette", keys: "⌘↵", label: "fixed.autostart" },
   { group: "palette", keys: "⌘⌫", label: "fixed.kill" },
   { group: "palette", keys: "Tab", label: "fixed.agent" },
+  { group: "palette", keys: "⌃⇥", label: "fixed.view" },
+  { group: "palette", keys: "⌘⇧⌫", label: "fixed.removeMerged" },
   { group: "preview", keys: "⌘S", label: "fixed.save" },
 ];
 

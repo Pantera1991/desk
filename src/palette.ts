@@ -3,15 +3,20 @@
 // worktree nobody works in (merged ones are folded into one row per repo).
 // Shift with ↑↓ or a click marks a range of worktrees: Enter opens them all,
 // ⌘⌫ removes them all, Esc unmarks.
+// The rail on the left narrows the list to a view (⌃Tab goes through them);
+// in the worktree views ⌘⇧⌫ removes every merged worktree listed.
 import type { AgentInfo, GithubRepo, Project } from "./api";
 import { exactRepo, matchRepos, repoName } from "./github";
 import { t } from "./i18n";
 import { originView, repoKeys } from "./origin";
+import { nextView, removable, viewCounts, viewRows, VIEWS, type ViewFacts, type ViewId } from "./palette-views";
+import type { ProjectOpens } from "./project-opens";
+import { OPENS_DAYS } from "./project-opens";
 import { ago, repoPaths, rows, shortPath, type Row } from "./projects";
 import { escapeHtml } from "./tile";
 import { choiceBox, toast } from "./ui";
 import { formatSize } from "./upload-view";
-import { confirmRemoval, worktreeLabel, worktreeMeta, type RemovalQueue, type RemoveKind, type WorktreeStore } from "./worktrees";
+import { confirmRemoval, worktreeMeta, type RemovalQueue, type RemoveKind, type WorktreeStore } from "./worktrees";
 import { keysIn } from "./keys";
 import { PLATFORM, shortcut } from "./platform";
 import type { ProjectSizes } from "./project-size";
@@ -45,9 +50,31 @@ export interface PaletteContext {
   isBusy: (path: string) => boolean;
   /** Removes worktrees in the background, one after another (a removal can take minutes). */
   removals: RemovalQueue;
+  /** How often each project was opened from here, for the "Frequent" view. */
+  opens: ProjectOpens;
 }
 
 const MAX_ROWS = 200;
+
+/** The rail's icons, drawn like the app's other line icons (24 px grid, the text's colour). */
+const VIEW_ICONS: Record<ViewId, string> = {
+  all: `<path d="M4 6h16M4 12h16M4 18h16"/>`,
+  active: `<path d="M3 12h4l3-8 4 16 3-8h4"/>`,
+  frequent: `<path d="M5 20V11M12 20V4M19 20v-6"/>`,
+  autostart: `<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z"/>`,
+  wt: `<circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 15.5V3M18 8.5a9.5 9.5 0 0 1-9.5 9.5"/>`,
+  wtDirty: `<path d="M12 20h9M16.5 3.6a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>`,
+  wtClean: `<path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/>`,
+  // GitHub's own mark (a filled shape on a 16 px grid), so the view reads as GitHub at a glance.
+  gh: `<path fill="currentColor" stroke="none" transform="scale(1.5)" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/>`,
+  other: `<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18"/>`,
+  local: `<path d="M4 5h16v11H4zM2 20h20"/>`,
+  none: `<path d="M3 6h6l2 2h10v11H3z"/>`,
+};
+
+function viewIcon(id: ViewId): string {
+  return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${VIEW_ICONS[id]}</svg>`;
+}
 /** On opening, a GitHub list older than this is asked for again while you type. */
 const REFRESH_MS = 60_000;
 /** Enter that finds nothing asks GitHub again unless its list is this fresh… */
@@ -59,6 +86,14 @@ export class Palette {
   private el: HTMLElement | null = null;
   private input!: HTMLInputElement;
   private list!: HTMLElement;
+  private rail!: HTMLElement;
+  private head!: HTMLElement;
+  /** The view picked on the rail; kept while the app runs, so ⌘P comes back to it. */
+  private view: ViewId = "all";
+  /** The views on the rail now, in its order. */
+  private railIds: ViewId[] = [];
+  /** Nothing in the view answers the query: the rows are from all projects. */
+  private fellBack = false;
   private all: Project[] = [];
   private shown: Row[] = [];
   private repos: GithubRepo[] = [];
@@ -98,13 +133,18 @@ export class Palette {
     this.el = document.createElement("div");
     this.el.className = "overlay";
     this.el.innerHTML = `
-      <div class="dialog palette">
+      <div class="dialog palette views">
         <input type="text" spellcheck="false" autocomplete="off" />
-        <div class="list"></div>
+        <div class="views-body">
+          <nav class="views-rail"></nav>
+          <div class="views-pane"><div class="views-head"></div><div class="list"></div></div>
+        </div>
         <footer><span class="agent-pick"></span><span class="marks"></span><kbd>↵</kbd> ${t("palette.open")} <kbd>${shortcut("⌘↵")}</kbd> ${t("palette.autostart")} <kbd>${shortcut("⌘⌫")}</kbd> ${t("palette.kill")} <kbd>esc</kbd> <span class="esc-label">${t("common.close")}</span></footer>
       </div>`;
     this.input = this.el.querySelector("input")!;
     this.list = this.el.querySelector(".list")!;
+    this.rail = this.el.querySelector(".views-rail")!;
+    this.head = this.el.querySelector(".views-head")!;
     this.drawn = [];
     this.scrolledTo = null;
     this.selected = 0;
@@ -137,6 +177,13 @@ export class Palette {
       this.selected = Number(row.dataset.i);
       this.moved = true;
       void this.activate();
+    });
+    this.rail.addEventListener("mousedown", (e) => {
+      e.preventDefault(); // the field keeps the focus
+      const v = (e.target as HTMLElement).closest<HTMLElement>("[data-view]");
+      if (!v) return;
+      this.setView(v.dataset.view as ViewId);
+      this.refresh();
     });
     document.body.appendChild(this.el);
     this.input.focus();
@@ -198,15 +245,75 @@ export class Palette {
     this.loadSizes();
   }
 
+  /** Another view: its first row is the picked one. */
+  private setView(view: ViewId): void {
+    this.view = view;
+    this.selected = 0;
+    this.moved = false;
+  }
+
+  private facts(): ViewFacts {
+    const store = this.ctx.worktrees;
+    return {
+      busy: this.ctx.isBusy,
+      autostart: (path) => this.ctx.isAutostart(path, this.agent),
+      state: (path) => store.state(path),
+      size: (path) => store.size(path),
+      opens: (path) => this.ctx.opens.count(path),
+    };
+  }
+
+  /** The merged worktrees among the rows of a worktree view, without the ones already on their way out. */
+  private listedRemovable(): Project[] {
+    if ((this.view !== "wt" && this.view !== "wtClean") || this.fellBack) return [];
+    const facts = this.facts();
+    return this.shown.filter((r) => !r.fold && removable(r.project, facts) && !this.ctx.removals.has(r.project.path)).map((r) => r.project);
+  }
+
+  /** The rail: every view with how much it holds, the picked one lit. */
+  private drawRail(facts: ViewFacts): void {
+    const counts = viewCounts(this.all, facts);
+    const onRail = VIEWS.filter((v) => !v.optional || counts[v.id].n > 0 || v.id === this.view);
+    this.railIds = onRail.map((v) => v.id);
+    let section: string | undefined;
+    this.rail.innerHTML = onRail
+      .map((v) => {
+        const head = v.section && v.section !== section ? `<div class="sep">${t(v.section)}</div>` : "";
+        section = v.section;
+        const c = counts[v.id];
+        // What cleaning up gives back says more than how many there are.
+        const n = c.bytes === undefined ? String(c.n) : formatSize(c.bytes);
+        const title = c.bytes === undefined ? "" : ` title="${t("palette.wtFold", { n: c.n })}"`;
+        return `${head}<div class="view ${v.id === this.view ? "on" : ""}" data-view="${v.id}"${title}>${viewIcon(v.id)}<span>${t(v.label)}</span><span class="n">${n}</span></div>`;
+      })
+      .join("");
+  }
+
+  /** Above the list: what the view holds and the keys that work in it. */
+  private drawHead(): void {
+    const about = t(VIEWS.find((v) => v.id === this.view)!.about, { days: OPENS_DAYS });
+    const n = this.listedRemovable().length;
+    const removeAll = n ? `<kbd>${shortcut("⌘⇧⌫")}</kbd> ${t("palette.wtRemoveAllKey", { n })} ` : "";
+    this.head.innerHTML = `<span class="about">${about}</span><span class="keys">${removeAll}<kbd>${shortcut("⌃⇥")}</kbd> ${t("palette.viewKey")}</span>`;
+  }
+
   /** Re-render after open/running/autostart state changed. */
   refresh(): void {
     if (!this.el) return;
     const q = this.input.value;
     this.input.placeholder = t("palette.placeholder");
+    const agents = this.ctx.agents().filter(usable);
+    if (!agents.some((a) => a.id === this.agent)) this.agent = agents[0]?.id ?? "claude";
     // A row picked by hand stays picked when the GitHub list comes and moves the rows.
     const keep = this.moved ? this.rowKey(this.selected) : null;
     const store = this.ctx.worktrees;
-    const r = rows(this.all, q, { state: (path) => store.state(path), busy: this.ctx.isBusy, expanded: this.expanded, now: Date.now() });
+    const facts = this.facts();
+    const fold = { state: (path: string) => store.state(path), busy: this.ctx.isBusy, expanded: this.expanded, now: Date.now() };
+    let r = viewRows(this.view, this.all, q, fold, facts);
+    // Nothing in the view is called that: look in all projects, and on GitHub.
+    const wide = this.view === "all" || (!!q.trim() && !r.length);
+    if (wide && this.view !== "all") r = rows(this.all, q, fold);
+    this.fellBack = this.view !== "all" && wide && r.length > 0;
     this.shown = r.slice(0, MAX_ROWS);
     // Only rows on the list stay marked (a folded group hides its worktrees).
     const listed = new Set(this.shown.filter(markable).map((row) => row.project.path));
@@ -215,18 +322,25 @@ export class Palette {
     const local = new Set(this.all.map((p) => p.name.toLowerCase()));
     const cloned = new Set(this.all.flatMap((p) => repoKeys(p.remotes)));
     const toClone = this.repos.filter((repo) => !local.has(repoName(repo).toLowerCase()) && !cloned.has(repo.fullName.toLowerCase()));
-    this.remote = matchRepos(toClone, q, 5);
+    this.remote = wide ? matchRepos(toClone, q, 5) : [];
     const n = this.shown.length + this.remote.length;
     if (keep === null) this.selected = this.defaultRow(q);
     else this.selected = Math.max(0, this.indexOf(keep));
     this.selected = Math.min(this.selected, n + 2); // three action rows at the end
-    const items = this.shown.map((row, i) => this.rowHtml(row, i));
+    const viewName = t(VIEWS.find((v) => v.id === this.view)!.label);
+    // Not rows to pick: why the list is not the view's, or that the view is empty.
+    const items: string[] = [];
+    if (this.fellBack) items.push(`<div class="row note">${t("palette.viewFellBack", { view: escapeHtml(viewName) })}</div>`);
+    else if (!this.shown.length && !q.trim() && this.view !== "all") {
+      items.push(`<div class="row note">${t(this.view === "frequent" ? "palette.viewEmptyFrequent" : "palette.viewEmpty")}</div>`);
+    }
+    items.push(...this.shown.map((row, i) => this.rowHtml(row, i)));
     items.push(...this.remote.map((repo, i) => this.repoHtml(repo, this.shown.length + i)));
     // Not a row to pick: says GitHub may still add some. While Enter waits for
     // GitHub it is the lit row, not "New project".
     if (this.waitingGithub) {
       items.push(`<div class="row gh-wait sel"><span class="dot gh"></span>${t("palette.githubChecking", { name: escapeHtml(q.trim()) })}</div>`);
-    } else if (q.trim() && this.reposState === "loading") {
+    } else if (wide && q.trim() && this.reposState === "loading") {
       items.push(`<div class="row gh-wait"><span class="dot gh"></span>GitHub: ${t("newProject.loadingRepos")}</div>`);
     }
     const lit = this.waitingGithub ? -1 : this.selected;
@@ -235,8 +349,8 @@ export class Palette {
       `<div class="row action ${lit === n + 1 ? "sel" : ""}" data-i="${n + 1}">${t("palette.addFolder")}</div>`,
       `<div class="row action ${lit === n + 2 ? "sel" : ""}" data-i="${n + 2}">${t("palette.chat", { keys: keysIn("⌘R") })}</div>`,
     );
-    const agents = this.ctx.agents().filter(usable);
-    if (!agents.some((a) => a.id === this.agent)) this.agent = agents[0]?.id ?? "claude";
+    this.drawRail(facts);
+    this.drawHead();
     this.el.querySelector(".agent-pick")!.innerHTML = `<kbd>⇥</kbd> agent: ${agents
       .map(
         (a) =>
@@ -248,7 +362,7 @@ export class Palette {
     this.el.querySelector(".esc-label")!.textContent = t(this.marked.size ? "palette.unmark" : "common.close");
     this.draw(items);
     // Only a new query or a new pick scrolls: a size coming in leaves the list where the mouse put it.
-    const at = `${q}\n${lit < 0 ? "" : this.rowKey(lit)}`;
+    const at = `${this.view}\n${q}\n${lit < 0 ? "" : this.rowKey(lit)}`;
     if (at !== this.scrolledTo) {
       this.scrolledTo = at;
       this.list.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
@@ -306,8 +420,8 @@ export class Palette {
     return `<div class="row child fold ${i === this.selected ? "sel" : ""}" data-i="${i}">
       <span class="dot fold"></span>
       <span class="name"><span class="wt">${row.expanded ? "▾" : "▸"}</span> ${t("palette.wtFold", { n: row.fold!.length })}</span>
-      <span class="path">${size}</span>
-      ${row.fold!.some((p) => this.ctx.removals.has(p.path)) ? removing() : ""}<span class="age">${ago(row.project.lastActiveMs)}</span></div>`;
+      <span class="path"></span>
+      ${row.fold!.some((p) => this.ctx.removals.has(p.path)) ? removing() : ""}<span class="size">${size}</span><span class="age">${ago(row.project.lastActiveMs)}</span></div>`;
   }
 
   private rowHtml(row: Row, i: number): string {
@@ -321,21 +435,31 @@ export class Palette {
       row.parent && row.state?.merged && row.state.dirty === 0 ? `<span class="tag merged">${t("palette.tagMerged")}</span>` : "",
       this.ctx.removals.has(p.path) ? removing() : "",
     ].join("");
-    // Under its repo a worktree says what it holds; in search results, whose it is.
-    const listed = row.parent && !this.input.value.trim();
-    const name = listed ? `<span class="wt">↳</span> ${escapeHtml(worktreeLabel(p.name, row.state))}` : escapeHtml(p.name);
-    const meta = row.parent ? worktreeMeta(row.state, this.ctx.worktrees.size(p.path)) : "";
-    const notes = [row.parent && !listed ? `worktree ${row.parent.name}` : "", meta].filter(Boolean);
-    const parent = notes.length ? `<span class="dim"> · ${escapeHtml(notes.join(" · "))}</span>` : "";
-    // A project's own row: how much it takes and where it comes from.
-    const size = row.parent ? "" : this.sizeNote(p);
+    // Columns, so the eye finds the same thing in the same place: the name,
+    // then (dim) the path of a project or the branch of a worktree, and on
+    // the right what is left to do in it, its tags, size and age. A worktree's
+    // path only repeats the two names, so it is left out.
+    const listed = row.parent && !row.loose && !this.input.value.trim();
+    const name = `${listed ? `<span class="wt">↳</span> ` : ""}${escapeHtml(p.name)}`;
+    const branch = row.state?.branch && !row.state.branch.endsWith(p.name) ? row.state.branch : "";
+    const where = row.parent
+      ? [row.parent && !listed ? `worktree ${row.parent.name}` : "", branch].filter(Boolean).join(" · ")
+      : shortPath(p.path, this.ctx.home());
+    const todo = row.parent ? worktreeMeta(row.state) : "";
     const origin = row.parent ? "" : this.originHtml(p);
     const mark = this.marked.has(p.path) ? "marked" : "";
-    return `<div class="row ${i === this.selected ? "sel" : ""} ${row.parent ? "child" : ""} ${mark}" data-i="${i}">
+    const opens = this.view === "frequent" && !this.fellBack && !row.parent ? this.opensHtml(p) : "";
+    return `<div class="row ${i === this.selected ? "sel" : ""} ${row.parent && !row.loose ? "child" : ""} ${mark}" data-i="${i}">
       <span class="dot" style="background:${this.ctx.color(p.path)}"></span>
-      <span class="name">${name}${parent}${size}</span>
-      <span class="path">${escapeHtml(shortPath(p.path, this.ctx.home()))}</span>
-      ${origin}${tags}<span class="age">${ago(p.lastActiveMs)}</span></div>`;
+      <span class="name">${name}</span>
+      <span class="path" title="${escapeHtml(shortPath(p.path, this.ctx.home()))}">${escapeHtml(where)}</span>
+      ${origin}${todo ? `<span class="todo">${escapeHtml(todo)}</span>` : ""}${opens}${tags}${this.sizeHtml(p)}<span class="age">${ago(p.lastActiveMs)}</span></div>`;
+  }
+
+  /** "64×": how often the project was opened from here in the last 30 days. */
+  private opensHtml(p: Project): string {
+    const n = this.ctx.opens.count(p.path);
+    return `<span class="opens" title="${t("palette.opensTitle", { n, days: OPENS_DAYS })}">${n}×</span>`;
   }
 
   /** The GitHub repo, another remote, "local only" or "no git"; every remote on hover. */
@@ -345,18 +469,19 @@ export class Palette {
   }
 
   /**
-   * " · 136.8 GB" after a project's name: its folder and the worktrees counted
-   * so far, once the folder is counted; on hover, how that splits. A worktree
-   * without its repo's row shows its own size.
+   * The size column: a worktree's own size; a project's folder with the
+   * worktrees counted so far, once the folder is counted, and on hover how
+   * that splits. Empty (but there) while nothing is known.
    */
-  private sizeNote(p: Project): string {
+  private sizeHtml(p: Project): string {
+    const cell = (text: string, title = "") => `<span class="size"${title ? ` title="${escapeHtml(title)}"` : ""}>${text}</span>`;
     const store = this.ctx.worktrees;
     if (p.worktreeOf) {
       const own = store.size(p.path);
-      return own === undefined ? "" : `<span class="dim"> · ${formatSize(own)}</span>`;
+      return cell(own === undefined ? "" : formatSize(own));
     }
     const folder = this.ctx.sizes.get(p.path);
-    if (folder === undefined) return "";
+    if (folder === undefined) return cell("");
     // A worktree inside the folder that its count did not leave out is already in `folder`.
     const left = this.ctx.sizes.skipped(p.path);
     const sized = this.all.filter(
@@ -370,7 +495,7 @@ export class Palette {
     const lines = [t("palette.sizeFolder", { size: formatSize(folder) })];
     if (sized.length) lines.push(t("palette.sizeWorktrees", { n: sized.length, size: formatSize(sum(sized)) }));
     if (merged.length) lines.push(t("palette.sizeMerged", { n: merged.length, size: formatSize(sum(merged)) }));
-    return `<span class="dim" title="${escapeHtml(lines.join("\n"))}"> · ${formatSize(folder + sum(sized))}</span>`;
+    return cell(formatSize(folder + sum(sized)), lines.join("\n"));
   }
 
   private repoHtml(repo: GithubRepo, i: number): string {
@@ -449,7 +574,10 @@ export class Palette {
     if (!list.length) return;
     this.asking = true;
     const ctx = { store: this.ctx.worktrees, removals: this.ctx.removals, ask: choiceBox, stillAsking: () => this.el !== null };
-    await confirmRemoval(ctx, list, parentName, kind).finally(() => (this.asking = false));
+    // Worktrees of a whole list (no repo of their own to name): each one says whose it is.
+    const of = (p: Project) => (parentName ? undefined : this.all.find((x) => x.path === p.worktreeOf)?.name);
+    const asked = list.map((p) => ({ path: p.path, name: p.name, of: of(p) }));
+    await confirmRemoval(ctx, asked, parentName, kind).finally(() => (this.asking = false));
     if (!this.el) return;
     this.input.focus();
     this.refresh();
@@ -458,7 +586,15 @@ export class Palette {
   private onKey(e: KeyboardEvent): void {
     if (this.asking) return;
     const count = this.shown.length + this.remote.length + 3;
-    if (e.key === "Tab") {
+    const mod = PLATFORM === "mac" ? e.metaKey : e.ctrlKey;
+    if (e.key === "Tab" && e.ctrlKey) {
+      this.setView(nextView(this.view, this.railIds, e.shiftKey));
+    } else if (mod && e.shiftKey && e.key === (PLATFORM === "mac" ? "Backspace" : "Delete")) {
+      // Every merged worktree of the list at once; off macOS Ctrl⇧⌫ quits desk, so Delete.
+      const list = this.listedRemovable();
+      if (list.length) void this.askToRemove(list, "", "merged");
+      else if (this.view === "wt" || this.view === "wtClean") toast(t("palette.wtNoneMerged"), { kind: "warn" });
+    } else if (e.key === "Tab") {
       const ids = this.ctx.agents().filter(usable).map((a) => a.id);
       const i = ids.indexOf(this.agent);
       this.agent = ids[(i + (e.shiftKey ? ids.length - 1 : 1)) % ids.length] ?? "claude";
@@ -535,8 +671,11 @@ export class Palette {
     const action = this.selected - this.shown.length - this.remote.length; // 0 new project, 1 add folder, 2 loose question
     const query = this.input.value.trim();
     this.close();
-    if (row) this.ctx.open(row.project.path, this.agent);
-    else if (repo) this.ctx.cloneRepo(repo, this.agent);
+    if (row) {
+      // A worktree's opens go to its repo: "Frequent" lists projects.
+      this.ctx.opens.record(row.project.worktreeOf ?? row.project.path);
+      this.ctx.open(row.project.path, this.agent);
+    } else if (repo) this.ctx.cloneRepo(repo, this.agent);
     else if (action === 0) this.ctx.newProject(this.agent, query || undefined);
     else if (action === 1) this.ctx.addFolder();
     else this.ctx.chat(this.agent);

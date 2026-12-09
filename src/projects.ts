@@ -13,6 +13,8 @@ export interface Row {
   fold?: Project[];
   /** The group is expanded: its worktrees follow as ordinary rows. */
   expanded?: boolean;
+  /** A worktree listed without its repo's row above it: the row says whose it is. */
+  loose?: boolean;
 }
 
 /** A merged worktree left alone this long is folded into its repo's group row. */
@@ -57,7 +59,8 @@ export function fuzzyScore(query: string, text: string): number {
   return score;
 }
 
-function rank(query: string, p: Project, parent?: Project): number {
+/** How well a project answers a query (its name, its repo's, its path, its remotes); below 0: not at all. */
+export function rank(query: string, p: Project, parent?: Project): number {
   const byName = fuzzyScore(query, p.name);
   const byParent = parent ? fuzzyScore(query, parent.name) - 50 : -1;
   const byPath = fuzzyScore(query, p.path) - 200;
