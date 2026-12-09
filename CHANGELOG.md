@@ -1,7 +1,13 @@
 # Zmiany
 
-## Niewydane
+## 0.2.18 (2026-12-09)
 
+- **Stan kafelka jako chip z czasem i powodem.** Na początku nagłówka kafelka stoi znak, słowo
+  i czas (● pracuje 4:12, ▲ czeka 0:45, ✓ gotowe 2 min, ○ bezczynna 7 h), a po prawej stronie
+  tytułu powód: ostatnie narzędzie z argumentem, to, o co Claude prosi, albo pierwsza linia
+  jego odpowiedzi. Nowy stan „gotowe” oznacza sesję, która skończyła w kafelku, na który nikt
+  nie patrzył; gaśnie, gdy kafelek dostanie fokus. Zakładki, pasek projektów i mini-karty mają
+  te same znaki stanu z czasem zamiast kropek.
 - **Usuwanie worktree nie blokuje już ⌘P.** Po potwierdzeniu paleta od razu wraca do pracy, a
   worktree usuwają się w tle, jeden po drugim; kolejne ⌘⌫ dopisuje następne do trwającej
   kolejki. Worktree w kolejce ma w palecie znacznik „usuwanie”, nie da się go otworzyć, a jego
