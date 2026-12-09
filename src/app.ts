@@ -33,7 +33,10 @@ import * as L from "./lanes";
 import { label, mark, sizable, splitLine, watchDrag, type Box } from "./drag";
 import { Palette } from "./palette";
 import { pickColor, PROJECT_COLORS, projectColor } from "./projects";
-import { WorktreeStore } from "./worktrees";
+import { checkProgress, checkText, removalProgress, removalText, RemovalQueue, WorktreeStore, type CheckStep } from "./worktrees";
+
+/** A worktree check shorter than this shows no card: it would only flash. */
+const CHECK_CARD_MS = 300;
 import { agentLabel, background, Endings, keyOf, nextInstance, parseKey, sessionsLabel, type Place } from "./sessions";
 import { dropped } from "./address";
 import { DEFAULT_HOTKEY, hotkeyLabel } from "./hotkey";
@@ -51,7 +54,7 @@ import {
   type TileAction,
   type TileState,
 } from "./tile";
-import { backgroundBox, choiceBox, confirmBox, newProjectBox, pickBox, toast, toggleNoticeHistory, type BackgroundRow } from "./ui";
+import { backgroundBox, choiceBox, confirmBox, newProjectBox, pickBox, progressToast, toast, toggleNoticeHistory, type BackgroundRow, type ProgressCard } from "./ui";
 import { bellHtml, notices } from "./notices";
 import { conversationBox } from "./conversationbox";
 import { setPromptAiOn, type PromptAiStatus } from "./prompt-pill";
@@ -111,7 +114,37 @@ export class App {
   private agents: AgentInfo[] = [];
   private projectCache: Promise<Project[]> | null = null;
   /** What the palette knows about git worktrees, kept between its openings. */
-  private worktrees = new WorktreeStore({ states: (paths) => api.worktreeStates(paths), size: (path) => api.worktreeSize(path) });
+  /** The card of a worktree check; it comes only when the check lasts (CHECK_CARD_MS). */
+  private checkCard: ProgressCard | null = null;
+  private checkStep: CheckStep | null = null;
+  private checkTimer: ReturnType<typeof setTimeout> | undefined;
+  private worktrees = new WorktreeStore({
+    states: (paths) => api.worktreeStates(paths),
+    size: (path) => api.worktreeSize(path),
+    progress: (step) => this.showCheck(step),
+  });
+  /** The card that says which worktree is being removed; null when none is. */
+  private removalCard: ProgressCard | null = null;
+  /** Worktrees are removed in the background, so ⌘P stays usable while git deletes gigabytes. */
+  private removals = new RemovalQueue({
+    remove: (path, expectMerged) => api.worktreeRemove(path, expectMerged),
+    removed: (path) => {
+      this.forgetProject(path);
+      this.worktrees.forget(path);
+      this.palette.dropProject(path);
+    },
+    progress: (step) => {
+      if (step) {
+        if (this.removalCard) this.removalCard.update(removalText(step), removalProgress(step));
+        else this.removalCard = progressToast(removalText(step), removalProgress(step));
+        return;
+      }
+      this.removalCard?.done();
+      this.removalCard = null;
+      void this.palette.reload();
+    },
+    toast: (message, error) => toast(message, { kind: error ? "error" : "ok", topic: "projects" }),
+  });
   private active: string | null = null;
   private opening = new Map<string, Promise<void>>();
   /** Tiles closed with ⌘Q or ✕, newest last, for ⌘⇧T: key and the Claude conversation in it. */
@@ -335,8 +368,7 @@ export class App {
       chat: (agent) => void this.openChat(agent),
       worktrees: this.worktrees,
       isBusy: (path) => [...this.tiles.keys(), ...this.running].some((key) => parseKey(key).path === path),
-      removeWorktree: (path, expectMerged) => api.worktreeRemove(path, expectMerged),
-      forgetProject: (path) => this.forgetProject(path),
+      removals: this.removals,
     });
     this.settings = new Settings({
       home: () => this.home,
@@ -2332,6 +2364,23 @@ export class App {
   }
 
   /** A folder desk removed (a git worktree): nothing in the layout points at it any more. */
+  /** ⌘P checks the worktrees (merged or not, then sizes): a card with a bar while it lasts. */
+  private showCheck(step: CheckStep | null): void {
+    this.checkStep = step;
+    if (!step) {
+      clearTimeout(this.checkTimer);
+      this.checkTimer = undefined;
+      this.checkCard?.done();
+      this.checkCard = null;
+    } else if (this.checkCard) this.checkCard.update(checkText(step), checkProgress(step));
+    else
+      this.checkTimer ??= setTimeout(() => {
+        this.checkTimer = undefined;
+        const now = this.checkStep;
+        if (now) this.checkCard = progressToast(checkText(now), checkProgress(now));
+      }, CHECK_CARD_MS);
+  }
+
   private forgetProject(path: string): void {
     this.layout.autostart = this.layout.autostart.filter((key) => parseKey(key).path !== path);
     delete this.layout.colors[path];

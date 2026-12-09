@@ -111,6 +111,12 @@ export const pl = {
   "palette.wtRemoved": "Usunięto worktree {name}",
   "palette.wtRemovedMany": "Usunięto worktree: {n}",
   "palette.wtRemovedSome": "Usunięto: {n}, pominięte: {skipped}",
+  "palette.wtRemoving": "Usuwam worktree {n}/{total}: {name}",
+  "palette.wtRemovingOne": "Usuwam worktree {name}",
+  "palette.tagRemoving": "usuwanie",
+  "palette.wtBeingRemoved": "Ten worktree jest właśnie usuwany",
+  "palette.wtChecking": "Sprawdzam, które worktree są scalone: {n}",
+  "palette.wtSizing": "Liczę rozmiar worktree: {n}/{total}",
   "palette.wtBusy": "Najpierw zamknij sesje w tym worktree",
 
   // side panel

@@ -112,6 +112,12 @@ export const en: Messages = {
   "palette.wtRemoved": "Removed the worktree {name}",
   "palette.wtRemovedMany": "Removed worktrees: {n}",
   "palette.wtRemovedSome": "Removed: {n}, skipped: {skipped}",
+  "palette.wtRemoving": "Removing worktree {n}/{total}: {name}",
+  "palette.wtRemovingOne": "Removing the worktree {name}",
+  "palette.tagRemoving": "removing",
+  "palette.wtBeingRemoved": "This worktree is being removed",
+  "palette.wtChecking": "Checking which worktrees are merged: {n}",
+  "palette.wtSizing": "Measuring worktrees: {n}/{total}",
   "palette.wtBusy": "Close the sessions in this worktree first",
 
   // side panel

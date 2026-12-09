@@ -9,6 +9,11 @@ pub const PROTECTED: [&str; 3] = ["main", "master", "develop"];
 
 const READ: Duration = Duration::from_secs(3);
 
+/// How long `git worktree remove` may take. It deletes the folder, build
+/// output included: tens of gigabytes take minutes. A cut-off removal leaves
+/// half a folder behind, so the limit only stops a git that hangs for good.
+const REMOVE_LIMIT: Duration = Duration::from_secs(30 * 60);
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeState {
@@ -192,7 +197,7 @@ pub fn remove(work_tree: &Path, expect_merged: bool) -> Result<(), String> {
         }
     }
     let path = work_tree.to_str().ok_or_else(|| tr!("to nie jest worktree", "not a worktree").to_string())?;
-    match git(&main, &["worktree", "remove", "--", path], Duration::from_secs(30)) {
+    match git(&main, &["worktree", "remove", "--", path], REMOVE_LIMIT) {
         Some((0, _, _)) => {}
         Some((_, _, err)) => return Err(err.trim().to_string()),
         None => return Err(tr!("git nie odpowiada", "git did not answer").to_string()),
@@ -646,6 +651,12 @@ mod tests {
         assert_eq!(remove(&two, false), Ok(()));
         assert!(!two.exists());
         assert!(has_branch(&main, "feat/y"));
+    }
+
+    /// 0.2.17 gave it 30 s and would have killed git in the middle of a big folder.
+    #[test]
+    fn a_removal_is_given_minutes_not_seconds() {
+        assert!(REMOVE_LIMIT >= Duration::from_secs(10 * 60));
     }
 
     #[test]
