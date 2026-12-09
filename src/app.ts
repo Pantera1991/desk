@@ -958,7 +958,7 @@ export class App {
     const current = tiles[0]?.branch ?? null;
     const choice = (await pickBox(`Branch · ${name}`, branches, { current }))?.value;
     if (!choice || choice === current) return;
-    if (tiles.some((t) => t.state === "working")) {
+    if (tiles.some((t) => t.state === "working" || t.state === "background")) {
       const ok = await confirmBox(t("app.busyBranch", { name, branch: choice }), t("app.switch"));
       if (!ok) return;
     }

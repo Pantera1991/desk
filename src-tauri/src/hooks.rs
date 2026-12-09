@@ -63,6 +63,9 @@ pub struct SessionState {
     pub message: Option<String>,
     /// One line on what the state is about: the tool and its input, or what Claude said last.
     pub detail: Option<String>,
+    /// What Claude left running when its turn ended (`Stop`): shells, agents.
+    /// The session is then not finished: Claude goes on when they end.
+    pub background: usize,
     /// The Claude Code conversation in the tile (⌘S shows it as open).
     pub session_id: Option<String>,
     /// What was typed (`UserPromptSubmit` only), for a name suggestion (tile_name.rs).
@@ -99,6 +102,7 @@ pub fn parse_state(slug: &str, text: &str) -> Option<SessionState> {
         ts: r.ts,
         message: field("message"),
         detail: detail(&event, &r.payload),
+        background: if event == "Stop" { background(&r.payload) } else { 0 },
         session_id: field("session_id"),
         prompt: (event == "UserPromptSubmit")
             .then(|| field("prompt"))
@@ -115,6 +119,28 @@ const DETAIL_CHARS: usize = 200;
 /// The fields of a tool's input that say what it is run on, the most telling first.
 const TOOL_ARGS: &[&str] = &["command", "file_path", "pattern", "url", "query", "description", "prompt"];
 
+fn background_tasks(payload: &serde_json::Value) -> &[serde_json::Value] {
+    payload.get("background_tasks").and_then(|v| v.as_array()).map_or(&[], Vec::as_slice)
+}
+
+fn background(payload: &serde_json::Value) -> usize {
+    background_tasks(payload).len()
+}
+
+/// What is left running, by its first task: "shell · gh run watch", and how many more.
+fn background_detail(tasks: &[serde_json::Value]) -> Option<String> {
+    let first = tasks.first()?;
+    let text = |k: &str| first.get(k).and_then(|v| v.as_str()).and_then(one_line);
+    let about = text("command").or_else(|| text("description")).or_else(|| text("name"));
+    let named = match (text("type"), about) {
+        (Some(kind), Some(about)) => format!("{kind} · {about}"),
+        (Some(one), None) | (None, Some(one)) => one,
+        (None, None) => return None,
+    };
+    let named: String = named.chars().take(DETAIL_CHARS).collect();
+    Some(if tasks.len() > 1 { format!("{named} +{}", tasks.len() - 1) } else { named })
+}
+
 fn detail(event: &str, payload: &serde_json::Value) -> Option<String> {
     let text = match event {
         "PostToolUse" | "PermissionRequest" => {
@@ -130,6 +156,10 @@ fn detail(event: &str, payload: &serde_json::Value) -> Option<String> {
                 Some(arg) => format!("{tool} · {arg}"),
                 None => tool.to_string(),
             }
+        }
+        // What still runs says more of the state than the words the turn ended with.
+        "Stop" if background(payload) > 0 => {
+            return background_detail(background_tasks(payload)).or_else(|| one_line(payload.get("last_assistant_message")?.as_str()?));
         }
         "Stop" => payload.get("last_assistant_message")?.as_str()?.to_string(),
         _ => return None,
@@ -307,6 +337,24 @@ mod tests {
         assert_eq!((s.prompt, s.transcript.as_deref()), (None, Some("/t/s.jsonl")));
         let long = serde_json::json!({ "event": "UserPromptSubmit", "payload": { "prompt": "ż".repeat(9000) } }).to_string();
         assert_eq!(parse_state("p-1", &long).unwrap().prompt.unwrap().chars().count(), PROMPT_CHARS);
+    }
+
+    #[test]
+    fn a_stop_counts_what_is_left_running() {
+        let of = |text: &str| parse_state("p-1", text).unwrap().background;
+        assert_eq!(of(r#"{"event":"Stop","ts":1,"payload":{"background_tasks":[{"id":"a"},{"id":"b"}]}}"#), 2);
+        assert_eq!(of(r#"{"event":"Stop","ts":1,"payload":{"background_tasks":[]}}"#), 0);
+        assert_eq!(of(r#"{"event":"Stop","ts":1,"payload":{}}"#), 0);
+        let detail = |text: &str| parse_state("p-1", text).unwrap().detail;
+        let one = r#"{"event":"Stop","ts":1,"payload":{"last_assistant_message":"Deploy ruszył","background_tasks":[{"id":"t1","type":"shell","status":"running","description":"watch the run","command":"gh run watch 48308194905"}]}}"#;
+        assert_eq!(detail(one).as_deref(), Some("shell · gh run watch 48308194905"));
+        let two = r#"{"event":"Stop","ts":1,"payload":{"background_tasks":[{"type":"subagent","description":"Review the diff"},{"type":"shell","command":"sleep 9"}]}}"#;
+        assert_eq!(detail(two).as_deref(), Some("subagent · Review the diff +1"));
+        // A task that says nothing of itself leaves the turn's last words.
+        let bare = r#"{"event":"Stop","ts":1,"payload":{"last_assistant_message":"Deploy ruszył","background_tasks":[{"id":"t1"}]}}"#;
+        assert_eq!(detail(bare).as_deref(), Some("Deploy ruszył"));
+        // Only the end of a turn says what it leaves behind.
+        assert_eq!(of(r#"{"event":"PostToolUse","ts":1,"payload":{"background_tasks":[{"id":"a"}]}}"#), 0);
     }
 
     #[test]

@@ -1018,6 +1018,12 @@ html.dragging-card .tile .term {
   color: var(--working);
 }
 
+/* its turn is over, what it started still runs */
+:is(.tile, .card-tab, .strip-tab, .mini).state-background .st::before {
+  content: "◐";
+  color: var(--working);
+}
+
 :is(.tile, .card-tab, .strip-tab, .mini).state-waiting .st::before {
   content: "▲";
   color: var(--waiting);
@@ -1079,6 +1085,11 @@ html.dragging-card .tile .term {
   background: color-mix(in srgb, var(--working) 13%, var(--bg));
   box-shadow: none;
   font-weight: 700;
+}
+
+.tile.state-background .chip {
+  color: var(--working);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--working) 45%, var(--bg));
 }
 
 .tile.state-working .chip .st {

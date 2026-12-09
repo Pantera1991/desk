@@ -31,6 +31,11 @@ The state file holds the last event only, so the page keeps what must outlive on
   At desk's start the last event's time stands in.
 - **Done.** `Stop` after working or waiting, in a tile nobody is looking at (not the active one,
   or desk is not in front), shows as "done" until the tile is looked at; then it is idle.
+- **Background.** `Stop` lists what the turn leaves running in `background_tasks` (shells,
+  subagents, monitors; each with `type`, `status`, `description`, and `command` for a shell).
+  With any left the session is not finished: it shows as "background", named by its first
+  task, until a `Stop` comes with none. No event tells that a background task ended; Claude is
+  woken by it and the next events (a tool, or only the `Stop`) move the state on.
 - **What it is about** (`detail`, one line): the tool and its input from `PostToolUse` and
   `PermissionRequest` (`tool_name`, and the first of `command`, `file_path`, `pattern`, `url`,
   `query`, `description`, `prompt` in `tool_input`), the first line of `last_assistant_message`
