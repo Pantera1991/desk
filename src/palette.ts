@@ -75,6 +75,10 @@ export class Palette {
   /** A removal is being confirmed: the palette's keys wait for the answer. */
   private asking = false;
   private agent = "claude";
+  /** The rows as last drawn: a refresh redraws only the ones that changed. */
+  private drawn: string[] = [];
+  /** The query and row the list last scrolled to; sizes coming in do not scroll it again. */
+  private scrolledTo: string | null = null;
 
   constructor(private ctx: PaletteContext) {}
 
@@ -95,6 +99,8 @@ export class Palette {
       </div>`;
     this.input = this.el.querySelector("input")!;
     this.list = this.el.querySelector(".list")!;
+    this.drawn = [];
+    this.scrolledTo = null;
     this.selected = 0;
     this.moved = false;
     this.waitingGithub = false;
@@ -151,7 +157,6 @@ export class Palette {
 
   /** Each project's size, counted in the background; its worktrees inside it are counted on their own. */
   private loadSizes(): void {
-    const inside = (w: Project, p: Project) => w.path.startsWith(p.path + "/") || w.path.startsWith(p.path + "\\");
     const items = this.all
       .filter((p) => !p.worktreeOf)
       .map((p) => ({ path: p.path, skip: this.all.filter((w) => w.worktreeOf === p.path && inside(w, p)).map((w) => w.path) }));
@@ -217,8 +222,22 @@ export class Palette {
           `<span class="${a.id === this.agent ? "on" : ""}"${a.installed ? "" : ` title="${t("common.installsOnOpen")}"`}>${escapeHtml(a.id)}${a.installed ? "" : " ↓"}</span>`,
       )
       .join(" ")}`;
-    this.list.innerHTML = items.join("");
-    this.list.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
+    this.draw(items);
+    // Only a new query or a new pick scrolls: a size coming in leaves the list where the mouse put it.
+    const at = `${q}\n${lit < 0 ? "" : this.rowKey(lit)}`;
+    if (at !== this.scrolledTo) {
+      this.scrolledTo = at;
+      this.list.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  /** Redraws the rows that changed, so the row under the mouse keeps its hover text. */
+  private draw(items: string[]): void {
+    const rows = this.list.children as HTMLCollection | undefined;
+    const changed = rows?.length === this.drawn.length ? changedRows(this.drawn, items) : null;
+    if (changed === null) this.list.innerHTML = items.join("");
+    else for (const i of changed) rows!.item(i)!.outerHTML = items[i]!;
+    this.drawn = items;
   }
 
   /** Enter's row until you move: a project or repo called exactly what you
@@ -313,7 +332,11 @@ export class Palette {
     }
     const folder = this.ctx.sizes.get(p.path);
     if (folder === undefined) return "";
-    const sized = this.all.filter((w) => w.worktreeOf === p.path && store.size(w.path) !== undefined);
+    // A worktree inside the folder that its count did not leave out is already in `folder`.
+    const left = this.ctx.sizes.skipped(p.path);
+    const sized = this.all.filter(
+      (w) => w.worktreeOf === p.path && store.size(w.path) !== undefined && (!inside(w, p) || left.includes(w.path)),
+    );
     const merged = sized.filter((w) => {
       const s = store.state(w.path);
       return !!s?.merged && s.dirty === 0;
@@ -440,6 +463,17 @@ export class Palette {
     else if (action === 1) this.ctx.addFolder();
     else this.ctx.chat(this.agent);
   }
+}
+
+/** Rows whose HTML differs between two drawings; null when their number changed (draw them all). */
+export function changedRows(before: string[], after: string[]): number[] | null {
+  if (before.length !== after.length) return null;
+  return after.flatMap((html, i) => (html === before[i] ? [] : [i]));
+}
+
+/** `w` lies inside the folder of `p`. */
+function inside(w: Project, p: Project): boolean {
+  return w.path.startsWith(p.path + "/") || w.path.startsWith(p.path + "\\");
 }
 
 function removing(): string {
