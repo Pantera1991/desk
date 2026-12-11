@@ -199,6 +199,7 @@ export class Side implements Panel {
       if (f === "attach") this.attach(this.folder);
       else if (f === "terminal") this.ctx.terminal(this.folder);
       else if (f === "reveal") void api.revealPath(this.folder).catch(this.fail);
+      else if (f === "editor") void api.openFolderInEditor(this.folder).catch(this.fail);
     });
     // The files window fills its window: the side panel's saved width is not for it.
     if (!this.detached) {
@@ -574,6 +575,7 @@ export class Side implements Panel {
         <button data-f="attach">${t("side.addToSession")}</button>
         <button data-f="terminal">${t("side.terminalHere")}</button>
         <button data-f="reveal">${t(REVEAL)}</button>
+        <button data-f="editor" title="${escapeHtml(this.ctx.fileEditor() || t("side.openInEditorUnset"))}">${t("side.openInEditor")}</button>
       </div></div>`;
     this.address.value = path;
     this.sync();

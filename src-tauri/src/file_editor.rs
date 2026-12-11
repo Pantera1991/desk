@@ -99,10 +99,32 @@ pub fn args(program: &Path, file: &Path, line: u32) -> Vec<OsString> {
 
 /// Start the configured editor on `file` (already inside the project) at `line`.
 pub fn open(cmd: &str, home: &Path, file: &Path, line: u32) -> Result<(), String> {
-    use std::process::Stdio;
     let program = program(cmd, home)?;
-    let mut child = std::process::Command::new(&program)
-        .args(args(&program, file, line))
+    spawn(&program, args(&program, file, line))
+}
+
+/// Start the configured editor on the folder `dir` as a project (`subl dir`,
+/// `code dir`, `phpstorm dir`: each takes a folder as its only argument).
+/// Never a file: one could be run by an editor's own opener.
+pub fn open_folder(cmd: &str, home: &Path, dir: &Path) -> Result<(), String> {
+    if cmd.is_empty() {
+        return Err(tr!(
+            "ustaw program w Opcje → Terminal i linki → Edytor plików (np. subl, code)",
+            "set a program in Options → Terminal and links → File editor (e.g. subl, code)"
+        )
+        .to_string());
+    }
+    let program = program(cmd, home)?;
+    if !dir.is_absolute() || !crate::preview::local_path(dir) || !dir.is_dir() {
+        return Err(tr!(format!("nie ma folderu {}", dir.display()), format!("no folder {}", dir.display())));
+    }
+    spawn(&program, vec![dir.as_os_str().to_owned()])
+}
+
+fn spawn(program: &Path, args: Vec<OsString>) -> Result<(), String> {
+    use std::process::Stdio;
+    let mut child = std::process::Command::new(program)
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -217,5 +239,25 @@ mod tests {
         assert!(open("", home.path(), f, 1).is_err());
         assert!(open("subl; rm -rf ~", home.path(), f, 1).is_err());
         assert!(open("php", home.path(), f, 1).unwrap_err().contains("uruchomiłby plik"));
+    }
+
+    #[test]
+    fn open_folder_needs_a_program_and_a_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path();
+        assert!(open_folder("", home.path(), dir).unwrap_err().contains("Edytor plików"));
+        assert!(open_folder("subl; rm -rf ~", home.path(), dir).is_err());
+        assert!(open_folder("xdg-open", home.path(), dir).unwrap_err().contains("uruchomiłby plik"));
+        // POSIX only: the executable bit and `/` paths.
+        #[cfg(unix)]
+        {
+            std::fs::create_dir(home.path().join("bin")).unwrap();
+            executable(&home.path().join("bin"), "ed");
+            let file = home.path().join("a.txt");
+            std::fs::write(&file, "").unwrap();
+            for bad in [file.as_path(), Path::new("relative"), &home.path().join("none")] {
+                assert!(open_folder("~/bin/ed", home.path(), bad).unwrap_err().contains("folderu"), "{}", bad.display());
+            }
+        }
     }
 }

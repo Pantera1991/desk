@@ -15,6 +15,7 @@
     "allow-search-files",
     "allow-open-file-at",
     "allow-open-with-editor",
+    "allow-open-folder-in-editor",
     "allow-reveal-path",
     "allow-copy-file",
     "allow-paste-files",

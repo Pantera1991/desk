@@ -28,6 +28,7 @@ const COMMANDS: &[&str] = &[
     "open_with_editor",
     "check_external_editors",
     "check_file_editor",
+    "open_folder_in_editor",
     "reveal_path",
     "copy_file",
     "paste_files",

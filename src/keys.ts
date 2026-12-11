@@ -22,6 +22,7 @@ export type Action =
   | { type: "background" }
   | { type: "terminal" }
   | { type: "files" }
+  | { type: "editor" }
   | { type: "docker" }
   | { type: "findInFiles" }
   | { type: "upload" }
@@ -69,6 +70,8 @@ export const BINDINGS: Binding[] = [
   { id: "sub", group: "window", action: { type: "sub" }, mac: ["Super+KeyD"] },
   { id: "terminal", group: "window", action: { type: "terminal" }, mac: ["Super+KeyT"] },
   { id: "files", group: "window", action: { type: "files" }, mac: ["Super+KeyF"] },
+  // The active project in the file editor set in Options (`subl dir`); none by default, set one in Options.
+  { id: "editor", group: "window", action: { type: "editor" }, mac: [] },
   // Ctrl+Shift+F elsewhere is the files panel's: Alt joins it here.
   { id: "findInFiles", group: "window", action: { type: "findInFiles" }, mac: ["Super+Shift+KeyF"], other: ["Control+Alt+Shift+KeyF"] },
   // ⌘G on macOS (Ctrl+G elsewhere) is the prompt rewrite (tile.ts): ⇧ here.

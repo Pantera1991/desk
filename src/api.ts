@@ -935,6 +935,8 @@ export const api = {
   searchFiles: (path: string, query: string) => invoke<string[]>("search_files", { path, query }),
   /** Show a file or folder in Finder / Explorer / the file manager. */
   revealPath: (path: string) => invoke<void>("reveal_path", { path }),
+  /** A folder as a project in the file editor set in Options (`subl dir`). */
+  openFolderInEditor: (path: string) => invoke<void>("open_folder_in_editor", { path }),
   /** A project's file to the clipboard as a file (paste it in a folder, a chat, an email). */
   copyFile: (path: string, file: string) => invoke<void>("copy_file", { path, file }),
   /** The clipboard's files into the folder `dir` of a project ("" = the project); where they went. */

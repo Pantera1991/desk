@@ -2944,6 +2944,15 @@ export class App {
       case "files":
         this.side.showFiles();
         break;
+      case "editor": {
+        const tile = this.tiles.get(this.active ?? "");
+        if (!tile) {
+          toast(t("app.pickTileFirst"));
+          break;
+        }
+        void api.openFolderInEditor(tile.path).catch((err) => toast(String(err), { kind: "error" }));
+        break;
+      }
       case "search": {
         const tile = this.tiles.get(this.active ?? "");
         if (!tile) {

@@ -38,6 +38,7 @@
     "allow-open-with-editor",
     "allow-check-external-editors",
     "allow-check-file-editor",
+    "allow-open-folder-in-editor",
     "allow-reveal-path",
     "allow-copy-file",
     "allow-paste-files",

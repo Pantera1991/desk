@@ -873,6 +873,14 @@ fn open_file_at(app: State<'_, App>, path: String, file: String, line: u32) -> R
     file_editor::open(&cmd, &env::home(), &full, line)
 }
 
+/// "Open in editor": a project folder in the file editor chosen in Options,
+/// as a project (`subl dir`); no shell.
+#[tauri::command]
+fn open_folder_in_editor(app: State<'_, App>, path: String) -> Result<(), String> {
+    let cmd = layout::load(&app.layout_path).file_editor;
+    file_editor::open_folder(&cmd, &env::home(), Path::new(&path))
+}
+
 /// The tree's "Open in …": a project file in the external editor `editor` (by name).
 #[tauri::command]
 fn open_with_editor(app: State<'_, App>, editor: String, path: String, file: String) -> Result<(), String> {
@@ -1369,6 +1377,7 @@ pub fn run() {
             read_project_text,
             open_file_at,
             check_file_editor,
+            open_folder_in_editor,
             reveal_path,
             copy_file,
             paste_files,
